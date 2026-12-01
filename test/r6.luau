@@ -58,8 +58,6 @@ test("a non-R6 part is refused", function()
 end)
 
 test("every kit clip builds and passes the motion audit", function()
-	-- The newer body-clearance gate (R6Quality) flags thighs in the torso on most upstream kit
-	-- clips; the kit's own motion audit is what they were built against. Bridge.kit reports both.
 	local R6Clip = load("R6Clip")
 	for _, name in Bridge.kitNames() do
 		local ks, audit = Bridge.kit(name)
@@ -68,6 +66,17 @@ test("every kit clip builds and passes the motion audit", function()
 		local motion = R6Clip.audit(c:bake(), c.meta)
 		assert(motion.ok, name .. ": " .. table.concat(motion.notes, "; "))
 	end
+end)
+
+test("reference kit checks use the full audit and flag uncleared clips", function()
+	local _, idle = Bridge.kit("Idle")
+	assert(idle.ok, table.concat(idle.notes, "; "))
+	local _, run = Bridge.kit("Run")
+	if not run.ok then
+		assert(string.find(table.concat(run.notes, "; "), "penetrates Torso", 1, true))
+	end
+	local _, blocked = Bridge.kit("Idle", { Torso = roblox.Vector3.new(2, 8, 1) })
+	assert(not blocked.ok and string.find(table.concat(blocked.notes, "; "), "penetrates Torso", 1, true))
 end)
 
 test("study measures a clip and fits its keys", function()

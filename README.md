@@ -14,12 +14,20 @@ This repo does **not** include Eclipse Animator or any of its code. You need you
 
 | Tool | What it does |
 |------|--------------|
-| `list_rigs` | Rigs in Workspace, their animatable parts and saved animations |
-| `get_animation` / `save_animation` | Read or write an animation as JSON keyframes |
-| `preview_animation` | Play an animation in the Studio viewport, no playtest needed |
+| `list_studio_sessions` | Connected Studio windows, place names and session IDs |
+| `list_rigs` | Rigs in Workspace, their IDs, animatable parts and saved animations |
+| `get_animation` / `save_animation` | Read or write keyframes with names, markers and pose weights |
+| `preview_animation` / `save_animation_draft` | Compare a draft with the saved clip in the viewport, then save the draft you choose |
 | `enhance_animation` | Stronger poses, ease-in-out, overshoot-and-settle on big moves, seamless loops, speed. Saves as `<name> Enhanced` |
 | `import_animation_pack` | Put a Roblox animation pack (Ninja, Robot, Stylish… or any bundle/animation ID/link) on a rig. R15 packs are adapted to R6 and custom rigs automatically |
 | `video_to_animation` | Turn a video of a person into an animation on the rig (MediaPipe body tracking) |
+| `camera_guide` | Eclipse camera preview, framing and FOV, shot timing, and Roblox runtime handoff |
+
+### Camera skills
+
+Use the **Plan an Eclipse camera shot** MCP prompt or call `camera_guide` with `overview`, `eclipse-workflow`, `shot-design`, or `runtime`. Each topic is also available as a `camera-guide://` resource. The [camera skill](camera-guide/SKILL.md) links the editor, shot design and runtime references.
+
+Edit camera tracks in Eclipse Animator. Use MCP rig previews and saved markers to identify the frames you want to compose around.
 
 ### R6 animation kit
 
@@ -31,13 +39,15 @@ For six-part R6 rigs (`list_rigs` marks them `r6: true`) the server bundles [Ult
 | `save_r6_animation` | Build an R6 animation from key poses, audit it (pops, hit timing, body commitment, slide budgets, crossed legs, floor contact, thighs in the torso) and save it |
 | `study_animation` | Measure a saved animation to imitate it, and get its key poses back for `save_r6_animation` |
 | `smooth_r6_animation` | Rebuild a stiff or floaty R6 animation on the kit's curve and weight, saved as `<name> Smooth` |
-| `import_r6_kit` | 24 ready R6 clips: Stance, Jab, Cross, Hook, Uppercut, Kick, four dashes, Block, two hit reactions, Idle, Walk, Run, Climb, Jump, Fall, three landings, two wall runs |
+| `import_r6_kit` | 24 R6 reference clips. Reports the full audit and imports passing clips by default. |
+
+The full R6 audit includes thigh and torso clearance using the target rig's part sizes. On default R6 geometry, `Idle` currently passes and the other reference clips are flagged. To inspect a flagged clip, request one `names` entry with `draft: true`. Use `allow_audit_warnings: true` to save flagged clips for manual cleanup. To inspect an audit finding, pass its frame divided by 60 as `at` when previewing.
 
 The kit's Luau modules live in `plugin/R6` (they run inside the Studio plugin) and its guide in `r6-guide`. `npm run sync-r6` updates both from GitHub.
 
 Ready-made prompts (Claude's `/` or **+** menu): **Make an animation**, **Enhance an animation**, **Animation from a video**, **Use an animation pack**.
 
-In Studio, **Plugins → AI Status** shows whether the AI app is connected and what it last did.
+In Studio, **Plugins → AI Status** shows the MCP connection, place, Studio session ID and a scrollable list of recent commands and errors.
 
 ## Setup
 
@@ -51,6 +61,16 @@ Then restart Studio and Claude, and click **Allow** when the plugin asks about H
 
 `ECLIPSE_MCP_PORT` changes the port (also set the plugin setting `EclipseMCPPort`). Several Claude windows can run the server at once: the first one owns the port and the others relay through it.
 
+When updating, rerun the installer to rebuild the Studio plugin alongside the server, then restart both apps. With several Studio windows open, pass the `studio` ID from `list_studio_sessions`. Match the ID prefix and place shown in **AI Status**. Use the `rig_id` from `list_rigs` when rigs share a name.
+
+## Preview and save
+
+1. Set `draft: true` on `save_animation`, `save_r6_animation`, `enhance_animation` or `smooth_r6_animation`. Each rig holds one draft until you save it, build a replacement, or close Studio.
+2. Call `preview_animation` with the returned `draft_id`, then call it with the saved clip's `name` to compare. Use `at` in seconds to hold a pose.
+3. Call `save_animation_draft` with the `draft_id` and optionally a different `name`. Existing animation names require `overwrite: true`. Overwrite replaces matches in `AnimSaves`. A same-named clip stored elsewhere is shadowed by the new clip.
+
+Pack imports report saved, skipped, and failed items. Studio checks whether the MCP call is still active before each save. Ctrl+Z in Studio can revert a completed save.
+
 ## Poses
 
 A pose is `{ pos: [x,y,z], rot: [x,y,z] /* degrees, XYZ */, easing, direction }`, keyed by part name:
@@ -60,7 +80,7 @@ A pose is `{ pos: [x,y,z], rot: [x,y,z] /* degrees, XYZ */, easing, direction }`
   "rig": "Workspace.R6", "name": "Wave", "loop": true,
   "keyframes": [
     { "time": 0,   "poses": { "Right Arm": { "rot": [0, 0, 0] } } },
-    { "time": 0.5, "poses": { "Right Arm": { "rot": [0, 0, 120], "easing": "Cubic", "direction": "Out" } } }
+    { "time": 0.5, "name": "Peak", "markers": [{ "name": "Wave" }], "poses": { "Right Arm": { "rot": [0, 0, 120], "easing": "Cubic", "direction": "Out" } } }
   ]
 }
 ```
@@ -82,10 +102,10 @@ Video frames and animation packs are both turned into 3D body points (shoulders,
 npm test
 ```
 
-Runs the enhancer tests and a real MCP client against `server.js` with a fake Studio plugin, including two server instances sharing one port.
+Runs the enhancer tests and real MCP clients against simulated Studio windows, including relay, session isolation and cancelled writes.
 
 ```bash
 npm run test:r6
 ```
 
-Runs the plugin's R6 modules offline in [Lune](https://github.com/lune-org/lune) (`rokit install` gets it): building, auditing, studying and smoothing clips, and every kit clip.
+Runs the R6 modules and Studio handlers offline in [Lune](https://github.com/lune-org/lune) (`rokit install` gets it). The simulated Studio services exercise metadata, save conflicts, rollback, draft preview and rig selection.

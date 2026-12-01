@@ -133,7 +133,7 @@ end
 -- Rebuild an existing R6 animation on the kit's curve: fit the fewest keys that reproduce it,
 -- then play them through curve = "auto" with tension (and weight when asked). Markers are kept.
 -- opts: { name, tolerance?, tension?, weight?, keepEasing? }
-function Bridge.smooth(ks, opts)
+function Bridge.smooth(ks, opts, bodySizes)
 	local seq = Sequence.read(ks)
 	local frames = R6Study.fitKeys(seq, opts.tolerance or 3)
 	local keys = {}
@@ -154,7 +154,7 @@ function Bridge.smooth(ks, opts)
 		keys = keys,
 		markers = markers,
 		meta = opts.meta,
-	})
+	}, bodySizes)
 end
 
 Bridge.KIT = {}
@@ -172,14 +172,14 @@ function Bridge.kitNames()
 end
 
 -- A ready clip from the kit, by name -> KeyframeSequence, audit summary
-function Bridge.kit(name)
+function Bridge.kit(name, bodySizes)
 	local from = Bridge.KIT[name]
 	if not from then
 		error("no kit animation named " .. tostring(name) .. ". Kit: " .. table.concat(Bridge.kitNames(), ", "), 0)
 	end
 	local c = from[name]()
 	local baked = c:bake()
-	local audit = R6Quality.audit(baked, c.meta)
+	local audit = R6Quality.audit(baked, c.meta, bodySizes)
 	return R6Clip.toKeyframeSequence(baked), summary(baked, audit)
 end
 

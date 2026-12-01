@@ -5,7 +5,7 @@
   "main": "server.js",
   "scripts": {
     "test": "node --test test.js enhance.test.js",
-    "test:r6": "lune run test/r6.luau",
+    "test:r6": "lune run test/r6.luau && lune run test/plugin.luau",
     "sync-r6": "node scripts/sync-r6.js"
   },
   "author": "VuxSussy",

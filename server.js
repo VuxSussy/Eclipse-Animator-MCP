@@ -1,6 +1,5 @@
 #!/usr/bin/env node
 // Eclipse Animator MCP: stdio MCP server + a localhost bridge the Studio plugin long-polls.
-import http from 'node:http'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { z } from 'zod'
@@ -11,135 +10,48 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { enhance } from './enhance.js'
+import { createStudioBridge } from './studio-bridge.js'
 
 const PORT = Number(process.env.ECLIPSE_MCP_PORT) || 44755
-const queue = []
-const pending = new Map()
-let waiter = null // the plugin's open /poll request, if any
-let nextId = 1
-
-function send(tool, args, seconds = 30) {
-  const cmd = { id: nextId++, tool, args }
-  return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => {
-      pending.delete(cmd.id)
-      const i = queue.indexOf(cmd)
-      if (i >= 0) queue.splice(i, 1) // never run a command the caller already gave up on
-      reject(new Error(i >= 0
-        ? 'Roblox Studio is not connected. Open Studio (with the Eclipse Animator MCP plugin installed) and click Allow if it asks about HTTP requests.'
-        : `Roblox Studio did not finish in ${seconds}s.`))
-    }, seconds * 1000)
-    pending.set(cmd.id, { resolve, reject, timer })
-    if (waiter) waiter(cmd)
-    else queue.push(cmd)
-  })
-}
-
-const bridge = http.createServer((req, res) => {
-  if (req.method === 'GET' && req.url === '/poll') {
-    const reply = cmd => {
-      clearTimeout(idle)
-      if (waiter === reply) waiter = null
-      if (cmd) res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(cmd))
-      else res.writeHead(204).end()
-    }
-    const idle = setTimeout(reply, 20000)
-    if (queue.length) return reply(queue.shift())
-    if (waiter) waiter(null) // a newer poll replaces the old one
-    waiter = reply
-    req.on('close', () => { if (waiter === reply) { waiter = null; clearTimeout(idle) } })
-    return
-  }
-  if (req.method === 'POST' && req.url === '/result') {
-    let body = ''
-    req.on('data', c => { body += c })
-    req.on('end', () => {
-      try {
-        const { id, ok, result, error } = JSON.parse(body)
-        const p = pending.get(id)
-        if (p) {
-          pending.delete(id)
-          clearTimeout(p.timer)
-          ok ? p.resolve(result) : p.reject(new Error(error))
-        }
-        res.writeHead(204).end()
-      } catch {
-        res.writeHead(400).end()
-      }
-    })
-    return
-  }
-  if (req.method === 'POST' && req.url === '/send') { // another MCP instance (e.g. a second AI app window) relaying through us
-    let body = ''
-    req.on('data', c => { body += c })
-    req.on('end', async () => {
-      let out
-      try {
-        const { tool, args, seconds } = JSON.parse(body)
-        out = { ok: true, result: await send(tool, args, seconds) }
-      } catch (e) {
-        out = { ok: false, error: e.message }
-      }
-      res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(out))
-    })
-    return
-  }
-  res.writeHead(404).end()
-})
-bridge.on('error', () => {}) // port taken: another instance owns the bridge, call() relays through it
-
-const listen = () => new Promise(resolve => {
-  const done = ok => { bridge.off('error', fail); bridge.off('listening', win); resolve(ok) }
-  const fail = () => done(false), win = () => done(true)
-  bridge.once('error', fail).once('listening', win).listen(PORT, '127.0.0.1')
-})
-await listen()
-
-// Own the bridge if the port is free (or was freed), else relay to the instance that owns it.
-async function call(tool, args, seconds = 30) {
-  if (bridge.listening || await listen()) return send(tool, args, seconds)
-  let res
-  try {
-    res = await fetch(`http://127.0.0.1:${PORT}/send`, { method: 'POST', body: JSON.stringify({ tool, args, seconds }) })
-  } catch {
-    if (await listen()) return send(tool, args, seconds) // the owner just quit
-    throw new Error(`Port ${PORT} is busy with another program. Set ECLIPSE_MCP_PORT to a free port.`)
-  }
-  const out = await res.json().catch(() => ({ ok: false, error: `Port ${PORT} is busy with another program. Set ECLIPSE_MCP_PORT to a free port.` }))
-  if (!out.ok) throw new Error(out.error)
-  return out.result
-}
-
+const call = await createStudioBridge(PORT)
 const reply = value => ({ content: [{ type: 'text', text: JSON.stringify(value, null, 1) }] })
-const text = (tool, seconds) => async args => reply(await call(tool, args, seconds))
+const text = (tool, seconds) => async (args, { signal }) => reply(await call(tool, args, seconds, signal))
+
+const studio = z.string().min(1).optional().describe('Studio session ID from list_studio_sessions. Required if more than one window is connected.')
+const overwrite = z.boolean().optional().describe('Allow replacing an existing clip in AnimSaves. Default false.')
+const draft = z.boolean().optional().describe('Keep an in-memory draft for preview and save_animation_draft. Default false.')
 
 const pose = z.object({
   pos: z.array(z.number()).length(3).optional().describe('Offset in studs from the joint rest pose. Default [0,0,0].'),
   rot: z.array(z.number()).length(3).optional().describe('Rotation in degrees, XYZ order (CFrame.Angles). Default [0,0,0].'),
   easing: z.enum(['Linear', 'Constant', 'Elastic', 'Cubic', 'Bounce', 'CubicV2']).optional().describe('Default Linear.'),
   direction: z.enum(['In', 'Out', 'InOut']).optional().describe('Default In.'),
+  weight: z.number().min(0).max(1).optional().describe('Pose blend weight. Default 1.'),
 })
 const animation = {
   loop: z.boolean().optional(),
   priority: z.enum(['Core', 'Idle', 'Movement', 'Action', 'Action2', 'Action3', 'Action4']).optional().describe('Default Action.'),
   keyframes: z.array(z.object({
     time: z.number().min(0).describe('Seconds.'),
+    name: z.string().optional().describe('Original keyframe name, when present.'),
+    markers: z.array(z.object({ name: z.string(), value: z.string().optional() })).optional(),
     poses: z.record(z.string(), pose).describe('Keyed by part or bone name from list_rigs (e.g. "Head", "RightUpperArm", "Wing1_L"). Unlisted parts are not keyed at this time.'),
   })).min(1),
 }
-const rig = z.string().describe('Rig full name from list_rigs (e.g. "Workspace.Rig") or just its Name.')
+const rig = z.string().describe('Rig ID or full name from list_rigs (e.g. "Workspace.Rig"). A short name must be unique.')
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const run = promisify(execFile)
 
-async function videoFrames(file, fps, start, end) {
+async function videoFrames(file, fps, start, end, signal) {
   file = path.resolve(file.replace(/^~(?=\/|$)/, os.homedir()))
   if (!fs.existsSync(file)) throw new Error(`Video not found: ${file}`)
   let out
   try {
     out = await run('uv', ['run', '--quiet', '--with', 'mediapipe', 'python', '-I', path.join(here, 'video_pose.py'), file,
-      '--fps', String(fps), '--start', String(start), '--end', String(end)], { maxBuffer: 1 << 28 })
+      '--fps', String(fps), '--start', String(start), '--end', String(end)], { maxBuffer: 1 << 28, signal })
   } catch (e) {
+    signal?.throwIfAborted()
     if (e.code === 'ENOENT') throw new Error('Video import needs "uv" (https://docs.astral.sh/uv/) and ffmpeg. Run the installer again or install them.')
     throw new Error(`Could not read the video: ${e.stderr?.split('\n').filter(l => !/^[WI]\d{4}/.test(l)).join('\n').trim() || e.message}`)
   }
@@ -154,11 +66,11 @@ async function videoFrames(file, fps, start, end) {
   })
 }
 
-async function findPack(pack) {
+async function findPack(pack, signal) {
   const id = String(pack).match(/^\s*(\d+)\s*$|roblox\.com\/(?:[a-z-]+\/)?(?:bundles|catalog)\/(\d+)/i)
   if (id) return Number(id[1] ?? id[2])
   for (const creator of ['&CreatorName=Roblox', '']) {
-    const res = await fetch(`https://catalog.roblox.com/v1/search/items/details?Category=12&Subcategory=38&Limit=10&Keyword=${encodeURIComponent(pack)}${creator}`)
+    const res = await fetch(`https://catalog.roblox.com/v1/search/items/details?Category=12&Subcategory=38&Limit=10&Keyword=${encodeURIComponent(pack)}${creator}`, { signal })
     const hit = res.ok && (await res.json()).data?.[0]
     if (hit) return hit.id
   }
@@ -170,78 +82,102 @@ const server = new McpServer({ name: 'eclipse-animator', title: 'Eclipse Animato
   instructions: `Eclipse Animator MCP makes Roblox animations in the open Roblox Studio place. Many users do not code: talk simply, avoid jargon, and do the steps for them.
 - Start with list_rigs to find the rig and its animatable parts.
 - After creating or changing an animation, call preview_animation so the user sees it move in the viewport, then ask if they want changes.
-- Animations are saved in the rig's AnimSaves folder; the user opens them in Eclipse Animator to polish. Saving under an existing name replaces it (Ctrl+Z in Studio undoes), so pick new names unless asked to replace.
+- Animations are saved in the rig's AnimSaves folder; the user opens them in Eclipse Animator to polish. Use overwrite only when asked to replace an existing clip. If multiple Studio windows are connected, call list_studio_sessions and pass the selected studio ID to each tool.
+- To compare edits before saving, build with draft:true, preview by draft_id, and save with save_animation_draft. Preview the saved original by name.
 - Pose rot is in degrees around the joint's own axes, which differ between rigs: read an existing animation with get_animation to learn them, and check with preview_animation.
 - Bone rigs (list_rigs shows bones, e.g. a phoenix or dragon): key bones by name like parts. A bone's rot and pos are in its own axes, often nothing like the world's: read an existing animation with get_animation first, and preview before building a whole clip.
+- For camera framing, FOV, moving shots, or cutscenes, start with camera_guide. Use it alongside rig tools when timing a shot to an existing clip. Camera tracks are edited in Eclipse Animator.
 - R6 rigs (list_rigs shows r6: true): use the R6 kit. Read r6_guide (overview, then posing) once per task. Reference first: study_animation on a similar existing animation before posing. Author with save_r6_animation (named angles + short slides, smooth weighted timing) and fix its audit notes until clean. Ready combat/movement clips: import_r6_kit. An R6 animation that looks stiff or floaty: smooth_r6_animation.`,
 })
 
+server.registerTool('list_studio_sessions', {
+  title: 'List Studio windows',
+  annotations: { readOnlyHint: true, openWorldHint: false },
+  description: 'List connected Studio windows, their place names, and the studio IDs used to target them.',
+  inputSchema: {},
+}, text('$sessions'))
 server.registerTool('list_rigs', {
   title: 'List rigs',
   annotations: { readOnlyHint: true, openWorldHint: false },
   description: 'List animatable rigs in Workspace: their animatable parts, their bones (skinned creatures: wings, tails, spines; parents first) and their animations (AnimSaves, which Eclipse Animator lists and opens, plus any kept directly in the model).',
+  inputSchema: { studio },
 }, text('list_rigs'))
 server.registerTool('get_animation', {
   title: 'Read animation',
   annotations: { readOnlyHint: true, openWorldHint: false },
   description: 'Read a saved animation as JSON keyframes (same shape save_animation takes, so it can be edited and saved back). Poses no joint drives (e.g. an imported armature root) are left out and named in ignored.',
-  inputSchema: { rig, name: z.string() },
+  inputSchema: { studio, rig, name: z.string() },
 }, text('get_animation'))
 server.registerTool('save_animation', {
   title: 'Save animation',
   annotations: { destructiveHint: true, idempotentHint: true, openWorldHint: false },
-  description: 'Create an animation from keyframes and save it into the rig\'s AnimSaves so it opens in Eclipse Animator. Replaces an animation with the same name.',
-  inputSchema: { rig, name: z.string().min(1), ...animation },
+  description: 'Save keyframes to AnimSaves or create an in-memory draft for preview. Existing clips require overwrite:true.',
+  inputSchema: { studio, rig, name: z.string().min(1), overwrite, draft, ...animation },
 }, text('save_animation'))
+const draftId = z.string().min(1).describe('Draft ID returned by a builder with draft:true.')
+server.registerTool('save_animation_draft', {
+  title: 'Save animation draft',
+  annotations: { destructiveHint: true, idempotentHint: false, openWorldHint: false },
+  description: 'Save a draft to AnimSaves. Optionally choose a different name.',
+  inputSchema: { studio, rig, draft_id: draftId, name: z.string().min(1).optional(), overwrite },
+}, text('save_animation_draft'))
 server.registerTool('preview_animation', {
   title: 'Preview animation',
-  annotations: { readOnlyHint: true, openWorldHint: false },
-  description: 'Play a saved animation on the rig in the Studio viewport (no playtest needed), then return the rig to its rest pose.',
-  inputSchema: {
-    rig, name: z.string(),
-    seconds: z.number().min(1).max(60).optional().describe('How long to play (or hold). Default 6.'),
-    at: z.number().min(0).optional().describe('Hold the pose at this time in seconds instead of playing: to check one moment, or for a screenshot.'),
-  },
+  annotations: { destructiveHint: false, idempotentHint: false, openWorldHint: false },
+  description: 'Play a saved clip or draft in the Studio viewport, then restore the rig pose.',
+  inputSchema: z.object({
+    studio, rig, name: z.string().min(1).optional(), draft_id: draftId.optional(),
+    seconds: z.number().min(1).max(60).optional().describe('Seconds to play or hold. Default 6.'),
+    at: z.number().min(0).optional().describe('Hold the pose at this time in seconds.'),
+  }).refine(args => Boolean(args.name) !== Boolean(args.draft_id), 'Provide either name or draft_id.'),
 }, text('preview_animation'))
 server.registerTool('enhance_animation', {
   title: 'Enhance animation',
   annotations: { destructiveHint: true, idempotentHint: true, openWorldHint: false },
   description: 'Make an animation feel more alive: bigger poses, smooth easing, overshoot-and-settle on big moves, seamless loop. Saves the result as a new animation. For R6 rigs prefer smooth_r6_animation, which follows the R6 kit\'s timing.',
   inputSchema: {
-    rig, name: z.string().describe('Animation to enhance.'),
+    studio, rig, name: z.string().describe('Animation to enhance.'), overwrite, draft,
     new_name: z.string().optional().describe('Default "<name> Enhanced".'),
     exaggerate: z.number().min(0.5).max(2).optional().describe('Pose strength. 1 = unchanged, default 1.15.'),
     ease: z.boolean().optional().describe('Turn linear moves into smooth ease-in-out. Default true.'),
     overshoot: z.number().min(0).max(0.5).optional().describe('How far big moves swing past their target before settling. Default 0.15.'),
     speed: z.number().min(0.25).max(4).optional().describe('Playback speed. Default 1.'),
-    fix_loop: z.boolean().optional().describe('For looping animations, make every part end where it starts. Default true.'),
+    fix_loop: z.boolean().optional().describe('For looping animations, make every animated part end where it starts. Default true.'),
   },
-}, async ({ rig, name, new_name, fix_loop, ...options }) => {
-  const anim = await call('get_animation', { rig, name })
-  const better = enhance(anim, { ...options, fixLoop: fix_loop })
-  return reply(await call('save_animation', { rig, name: new_name || `${name} Enhanced`, ...better }))
+}, async ({ studio, rig, name, new_name, overwrite, draft, fix_loop, ...options }, { signal }) => {
+  studio = await call('$select', { studio }, 30, signal)
+  const anim = await call('get_animation', { studio, rig, name }, 30, signal)
+  const { rig_id, keyframes, loop, priority } = enhance(anim, { ...options, fixLoop: fix_loop })
+  return reply(await call('save_animation', {
+    studio, rig: rig_id ?? rig, name: new_name || name + ' Enhanced', overwrite, draft, keyframes, loop, priority,
+  }, 30, signal))
 })
 server.registerTool('import_animation_pack', {
   title: 'Import animation pack',
   annotations: { destructiveHint: true, idempotentHint: true, openWorldHint: true },
   description: 'Copy a Roblox animation pack (idle, walk, run, jump...) or a single animation onto the rig, adapting it when the rig is a different body type (e.g. an R15 pack onto an R6 rig). Saves each animation into AnimSaves.',
-  inputSchema: { rig, pack: z.string().describe('Pack name (e.g. "Ninja", "Stylish", "Robot"), a roblox.com/bundles link, a bundle ID, or an animation asset ID.') },
-}, async ({ rig, pack }) => reply(await call('import_pack', { rig, id: await findPack(pack) }, 300)))
+  inputSchema: { studio, rig, overwrite, pack: z.string().describe('Pack name (e.g. "Ninja", "Stylish", "Robot"), a roblox.com/bundles link, a bundle ID, or an animation asset ID.') },
+}, async ({ studio, rig, pack, overwrite }, { signal }) => {
+  studio = await call('$select', { studio }, 30, signal)
+  return reply(await call('import_pack', { studio, rig, overwrite, id: await findPack(pack, signal) }, 300, signal))
+})
 server.registerTool('video_to_animation', {
   title: 'Animation from video',
   annotations: { destructiveHint: true, idempotentHint: true, openWorldHint: false },
   description: 'Turn a video of a person moving into an animation on the rig (body tracking with MediaPipe). Best with one person, whole body visible, steady camera, a few seconds long.',
   inputSchema: {
-    rig, video_path: z.string().describe('Path to a video file on this computer (mp4, mov...).'),
+    studio, rig, overwrite, video_path: z.string().describe('Path to a video file on this computer (mp4, mov...).'),
     name: z.string().min(1),
     loop: z.boolean().optional(),
     fps: z.number().min(5).max(60).optional().describe('Keyframes per second. Default 30.'),
     start: z.number().min(0).optional().describe('Start time in seconds. Default 0.'),
     end: z.number().min(0).optional().describe('End time in seconds. Default: end of video.'),
   },
-}, async ({ rig, video_path, name, loop, fps = 30, start = 0, end = 0 }) => {
-  const frames = await videoFrames(video_path, fps, start, end)
-  return reply(await call('retarget', { rig, name, loop, frames }, 120))
+}, async ({ studio, rig, overwrite, video_path, name, loop, fps = 30, start = 0, end = 0 }, { signal }) => {
+  if (end && end <= start) throw new Error('End time must be later than start time.')
+  studio = await call('$select', { studio }, 30, signal)
+  const frames = await videoFrames(video_path, fps, start, end, signal)
+  return reply(await call('retarget', { studio, rig, overwrite, name, loop, frames }, 120, signal))
 })
 
 // R6 kit (github.com/VuxSussy/ultimate-r6-animation-design, vendored in plugin/R6 and r6-guide)
@@ -284,7 +220,7 @@ server.registerTool('save_r6_animation', {
   annotations: { destructiveHint: true, idempotentHint: true, openWorldHint: false },
   description: 'Build an R6 animation from key poses written as named angles plus short slides (no IK), on a smooth curve through the keys with weighted timing, check it with the R6 audit (pops, hit timing, commitment, slide budgets, crossed legs, floor contact, thighs in the torso) and save it to AnimSaves. Returns the audit notes: fix them and save again until it is clean. Only for six-part R6 rigs (list_rigs shows r6: true). Read r6_guide first.',
   inputSchema: {
-    rig, name: z.string().min(1),
+    studio, rig, name: z.string().min(1), overwrite, draft,
     keys: z.array(z.object({
       frame: z.number().int().min(0).describe('60 fps.'),
       pose: z.record(z.string(), r6Entry).describe('Keyed by part: Torso, Head, RightArm, LeftArm, RightLeg, LeftLeg. Parts left out are not keyed here.'),
@@ -307,7 +243,7 @@ server.registerTool('study_animation', {
   annotations: { readOnlyHint: true, openWorldHint: false },
   description: 'Measure a saved R6 animation to imitate it: length, chamber and hit frames, release and hold, torso twist/lean/drop/lunge at contact, how far each limb leaves its socket. With frames or fit it also returns key poses ready for save_r6_animation. Use it on reference animations before posing a new one.',
   inputSchema: {
-    rig, name: z.string(),
+    studio, rig, name: z.string(),
     frames: z.array(z.number().int().min(0)).optional().describe('Return the poses at these frames (60 fps).'),
     fit: z.number().min(0.5).max(20).optional().describe('Return the fewest keys that rebuild the clip within this many degrees (e.g. 4).'),
     root_legs: z.boolean().optional().describe('Write legs on the pelvis (space root, grounded), the way save_r6_animation keys them best.'),
@@ -320,7 +256,7 @@ server.registerTool('smooth_r6_animation', {
   annotations: { destructiveHint: true, idempotentHint: true, openWorldHint: false },
   description: 'Make an existing R6 animation flow: rebuild it from its key poses on a smooth curve with weight (it surges between poses and settles into each instead of gliding or stopping at every key), audit it and save it as a new animation. Keeps the length and markers unless weight is set.',
   inputSchema: {
-    rig, name: z.string().describe('Animation to smooth.'),
+    studio, rig, name: z.string().describe('Animation to smooth.'), overwrite, draft,
     new_name: z.string().optional().describe('Default "<name> Smooth".'),
     tension: z.number().min(0).max(1).optional().describe('Default 0.45.'),
     weight: z.enum(['light', 'medium', 'heavy']).optional().describe('Also stretch the wind-up and recovery (changes the length).'),
@@ -331,13 +267,34 @@ server.registerTool('smooth_r6_animation', {
 server.registerTool('import_r6_kit', {
   title: 'Import R6 animation kit',
   annotations: { destructiveHint: true, idempotentHint: true, openWorldHint: false },
-  description: 'Put ready-made, reference-measured R6 animations on an R6 rig: combat (Stance, Jab, Cross, Hook, Uppercut, Kick, four dashes, Block, HitLight, HitHeavy) and movement (Idle, Walk, Run, Climb, Jump, Fall, three landings, wall runs). Saves each into AnimSaves with its audit.',
-  inputSchema: { rig, names: z.array(z.enum(KIT)).optional().describe('Default: all 24.') },
-}, text('import_r6_kit', 180))
+  description: 'Import reference-measured R6 clips. Reports the full motion and body-clearance audit and skips flagged clips by default.',
+  inputSchema: {
+    studio, rig, overwrite, draft, names: z.array(z.enum(KIT)).min(1).optional().describe('Default: check all 24, save those passing the full audit. Draft mode takes one name.'),
+    allow_audit_warnings: z.boolean().optional().describe('Import clips that fail the full audit for manual cleanup. Default false.'),
+  },
+}, async (args, { signal }) => {
+  if (args.draft && args.names?.length !== 1) throw new Error('Choose one R6 clip name for a draft.')
+  return reply(await call('import_r6_kit', args, 180, signal))
+})
 
 for (const topic of TOPICS) {
   server.registerResource(`r6-guide-${topic}`, `r6-guide://${topic}`, { title: `R6 guide: ${topic}`, mimeType: 'text/markdown' },
     async uri => ({ contents: [{ uri: uri.href, text: fs.readFileSync(guideFile(topic), 'utf8') }] }))
+}
+
+const cameraGuide = path.join(here, 'camera-guide')
+const cameraTopics = ['overview', 'eclipse-workflow', 'shot-design', 'runtime']
+const cameraText = topic => fs.readFileSync(path.join(cameraGuide,
+  topic === 'overview' ? 'SKILL.md' : path.join('references', topic + '.md')), 'utf8')
+server.registerTool('camera_guide', {
+  title: 'Eclipse camera guide',
+  description: 'Plan and frame camera shots in Eclipse Animator, use its camera preview and FOV controls, sync cinematic beats with rig animation, or hand a shot off to Roblox runtime.',
+  annotations: { readOnlyHint: true, openWorldHint: false },
+  inputSchema: { topic: z.enum(cameraTopics).optional().describe('Default overview. Other topics: eclipse-workflow, shot-design, runtime.') },
+}, async ({ topic = 'overview' }) => ({ content: [{ type: 'text', text: cameraText(topic) }] }))
+for (const topic of cameraTopics) {
+  server.registerResource(`camera-guide-${topic}`, `camera-guide://${topic}`, { title: `Eclipse camera: ${topic}`, mimeType: 'text/markdown' },
+    async uri => ({ contents: [{ uri: uri.href, text: cameraText(topic) }] }))
 }
 
 const prompt = (name, title, description, argsSchema, body) =>
@@ -350,5 +307,7 @@ prompt('from_video', 'Animation from a video', 'Copy a person\'s movement from a
   ({ video_path }) => `Using the eclipse-animator tools, turn the video at ${video_path} into an animation on my rig with video_to_animation, preview it, and offer to enhance it. Reply in my language, simply.`)
 prompt('from_pack', 'Use an animation pack', 'Put a Roblox animation pack (Ninja, Stylish, Robot...) on your rig.', { pack: z.string() },
   ({ pack }) => `Using the eclipse-animator tools, import the "${pack}" animation pack onto my rig with import_animation_pack, preview one of the animations, and list what was added. Reply in my language, simply.`)
+prompt('plan_camera', 'Plan an Eclipse camera shot', 'Turn a scene idea or a rig animation into a timed camera shot and preview plan.', { scene: z.string() },
+  ({ scene }) => `Plan an Eclipse Animator camera shot for this scene: ${scene}. Start with camera_guide, then read the relevant topics. If I reference a saved clip, use its marker times where available. Give me shot beats and an Eclipse preview checklist. Include Roblox runtime steps if requested. Reply in my language.`)
 
 await server.connect(new StdioServerTransport())

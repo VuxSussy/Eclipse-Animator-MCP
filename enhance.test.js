@@ -33,6 +33,24 @@ test('fixLoop closes the loop per part', () => {
   assert.deepEqual(out.keyframes.at(-1).poses.Head.rot, [0, 0, 0])
 })
 
+test('sparse loops close at the original end and preserve coincident keyframes', () => {
+  const clip = {
+    loop: true,
+    keyframes: [
+      { time: 0, poses: { Arm: { rot: [0, 0, 0] } } },
+      { time: 0.25, name: 'Move', poses: { Arm: { rot: [40, 0, 0] } } },
+      { time: 0.25, name: 'Signal', poses: {}, markers: [{ name: 'Hit' }] },
+      { time: 1, name: 'End', poses: {} },
+    ],
+  }
+  const out = enhance(clip, { speed: 2, overshoot: 0 })
+  assert.deepEqual(out.keyframes.map(frame => frame.time), [0, 0.125, 0.125, 0.5])
+  assert.equal(out.keyframes[1].poses.Arm.rot[0], 46)
+  assert.deepEqual(out.keyframes[2].markers, [{ name: 'Hit' }])
+  assert.equal(out.keyframes[2].poses.Arm, undefined)
+  assert.deepEqual(out.keyframes[3].poses.Arm.rot, [0, 0, 0])
+})
+
 test('pushed poses never pass 180 degrees', () => {
   const big = { loop: false, keyframes: [{ time: 0, poses: { Arm: { rot: [0, 0, 0] } } }, { time: 1, poses: { Arm: { rot: [0, 0, 160] } } }, { time: 2, poses: { Arm: { rot: [0, 0, 0] } } }] }
   for (const k of enhance(big).keyframes) assert.ok(Math.abs(k.poses.Arm.rot[2]) <= 175, String(k.poses.Arm.rot))

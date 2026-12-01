@@ -13,45 +13,155 @@ if RunService:IsRunning() then
 end
 
 local URL = "http://127.0.0.1:" .. (plugin:GetSetting("EclipseMCPPort") or 44755)
-
--- status window, so you can see the AI is connected and what it did
+local sessionId = HttpService:GenerateGUID(false)
+local sessionQuery = "?session=" .. sessionId
+local placeName = game.PlaceId == 0 and "Unsaved place" or game.Name
 local widget = plugin:CreateDockWidgetPluginGuiAsync(
 	"EclipseAnimatorMCP",
-	DockWidgetPluginGuiInfo.new(Enum.InitialDockState.Float, false, false, 320, 220, 260, 140)
+	DockWidgetPluginGuiInfo.new(Enum.InitialDockState.Float, false, false, 380, 360, 270, 220)
 )
 widget.Title = "Eclipse Animator MCP"
-local label = Instance.new("TextLabel")
-label.Size = UDim2.fromScale(1, 1)
+
+local function gui(class, parent, props)
+	local instance = Instance.new(class)
+	for key, value in props do
+		instance[key] = value
+	end
+	instance.Parent = parent
+	return instance
+end
+
+local function label(parent, text, size, options)
+	return gui("TextLabel", parent, {
+		BackgroundTransparency = 1,
+		Text = text,
+		TextSize = size,
+		FontFace = Font.fromName("BuilderSans", options.bold and Enum.FontWeight.Bold or Enum.FontWeight.Regular),
+		Position = options.position or UDim2.fromOffset(0, 0),
+		Size = options.size,
+		LayoutOrder = options.order or 0,
+		AutomaticSize = options.wrap and Enum.AutomaticSize.Y or Enum.AutomaticSize.None,
+		TextXAlignment = Enum.TextXAlignment.Left,
+		TextYAlignment = options.wrap and Enum.TextYAlignment.Top or Enum.TextYAlignment.Center,
+		TextWrapped = options.wrap == true,
+		TextTruncate = options.wrap and Enum.TextTruncate.None or Enum.TextTruncate.AtEnd,
+	})
+end
+
+local body = gui("Frame", widget, { Size = UDim2.fromScale(1, 1), BorderSizePixel = 0 })
+local statusCard = gui("Frame", body, {
+	Position = UDim2.fromOffset(12, 12), Size = UDim2.new(1, -24, 0, 99), BorderSizePixel = 0, ClipsDescendants = true,
+})
+gui("UICorner", statusCard, { CornerRadius = UDim.new(0, 8) })
+local accent = gui("Frame", statusCard, { Size = UDim2.new(0, 3, 1, 0), BorderSizePixel = 0 })
+local dot = gui("Frame", statusCard, {
+	Position = UDim2.fromOffset(14, 19), Size = UDim2.fromOffset(8, 8), BorderSizePixel = 0,
+})
+gui("UICorner", dot, { CornerRadius = UDim.new(1, 0) })
+
+local stateLabel = label(statusCard, "", 17, {
+	bold = true, position = UDim2.fromOffset(30, 10), size = UDim2.new(1, -42, 0, 25),
+})
+local hintLabel = label(statusCard, "", 12, {
+	position = UDim2.fromOffset(14, 38), size = UDim2.new(1, -26, 0, 17),
+})
+local placeLabel = label(statusCard, "", 13, {
+	bold = true, position = UDim2.fromOffset(14, 59), size = UDim2.new(1, -26, 0, 17),
+})
+local sessionLabel = label(statusCard, "", 12, {
+	position = UDim2.fromOffset(14, 77), size = UDim2.new(1, -26, 0, 16),
+})
+local heading = label(body, "Recent activity", 14, {
+	bold = true, position = UDim2.fromOffset(14, 124), size = UDim2.new(1, -28, 0, 20),
+})
+local entries = gui("ScrollingFrame", body, {
+	BackgroundTransparency = 1, BorderSizePixel = 0, Position = UDim2.fromOffset(12, 151),
+	Size = UDim2.new(1, -24, 1, -163), CanvasSize = UDim2.fromOffset(0, 0),
+	AutomaticCanvasSize = Enum.AutomaticSize.Y, ScrollingDirection = Enum.ScrollingDirection.Y,
+	ScrollBarThickness = 4, VerticalScrollBarInset = Enum.ScrollBarInset.ScrollBar,
+})
+gui("UIListLayout", entries, { SortOrder = Enum.SortOrder.LayoutOrder, Padding = UDim.new(0, 4) })
+local empty = label(entries, "MCP activity will appear here.", 13, { size = UDim2.new(1, -8, 0, 26) })
+
+local connected, log, rows = false, {}, {}
+local background, surface, main, muted, online, offline, failure
+local function render()
+	stateLabel.Text = connected and "MCP connected" or "Waiting for MCP"
+	hintLabel.Text = connected and "Studio is ready to receive commands." or "Open your MCP-enabled AI app."
+	placeLabel.Text = placeName
+	sessionLabel.Text = "Studio session " .. string.sub(sessionId, 1, 8)
+	dot.BackgroundColor3 = connected and online or offline
+	accent.BackgroundColor3 = dot.BackgroundColor3
+	empty.Visible = #log == 0
+	for _, row in rows do
+		row:Destroy()
+	end
+	table.clear(rows)
+	for i, entry in log do
+		local card = gui("Frame", entries, {
+			Size = UDim2.new(1, -5, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, LayoutOrder = i,
+			BackgroundColor3 = surface, BorderSizePixel = 0,
+		})
+		gui("UICorner", card, { CornerRadius = UDim.new(0, 5) })
+		gui("UIPadding", card, {
+			PaddingLeft = UDim.new(0, 8), PaddingRight = UDim.new(0, 8),
+			PaddingTop = UDim.new(0, 6), PaddingBottom = UDim.new(0, 6),
+		})
+		local stamp = label(card, entry.time, 11, { size = UDim2.fromOffset(41, 16) })
+		local message = label(card, entry.text, 13, {
+			position = UDim2.fromOffset(43, 0), size = UDim2.new(1, -43, 0, 16), wrap = true,
+		})
+		stamp.TextColor3 = muted
+		message.TextColor3 = entry.error and failure or main
+		table.insert(rows, card)
+	end
+end
+
 local function applyTheme()
 	local theme = settings().Studio.Theme
-	label.BackgroundColor3 = theme:GetColor(Enum.StudioStyleGuideColor.MainBackground)
-	label.TextColor3 = theme:GetColor(Enum.StudioStyleGuideColor.MainText)
+	background = theme:GetColor(Enum.StudioStyleGuideColor.MainBackground)
+	main = theme:GetColor(Enum.StudioStyleGuideColor.MainText)
+	local dark = background.R * 0.2126 + background.G * 0.7152 + background.B * 0.0722 < 0.5
+	muted = main:Lerp(background, 0.30)
+	surface = background:Lerp(main, dark and 0.065 or 0.045)
+	online = dark and Color3.fromRGB(101, 222, 164) or Color3.fromRGB(22, 120, 71)
+	offline = dark and Color3.fromRGB(236, 180, 106) or Color3.fromRGB(142, 85, 14)
+	failure = dark and Color3.fromRGB(255, 162, 153) or Color3.fromRGB(158, 44, 37)
+	body.BackgroundColor3 = background
+	statusCard.BackgroundColor3 = surface
+	entries.ScrollBarImageColor3 = muted
+	for _, item in { stateLabel, placeLabel, heading } do
+		item.TextColor3 = main
+	end
+	for _, item in { hintLabel, sessionLabel, empty } do
+		item.TextColor3 = muted
+	end
+	render()
 end
 applyTheme()
-settings().Studio.ThemeChanged:Connect(applyTheme)
-label.TextXAlignment = Enum.TextXAlignment.Left
-label.TextYAlignment = Enum.TextYAlignment.Top
-label.TextWrapped = true
-label.FontFace = Font.fromName("BuilderSans")
-label.TextSize = 14
-label.Parent = widget
-local button = plugin:CreateToolbar("Eclipse Animator MCP"):CreateButton("AI Status", "Show the Eclipse Animator MCP status window", "")
+local themeConnection = settings().Studio.ThemeChanged:Connect(applyTheme)
+local function note(line, failed)
+	table.insert(log, 1, { time = os.date("%H:%M"), text = line, error = failed })
+	log[9] = nil
+	render()
+	entries.CanvasPosition = Vector2.zero
+end
+
+task.spawn(function()
+	if game.PlaceId ~= 0 then
+		local marketplace = game:GetService("MarketplaceService")
+		local ok, info = pcall(marketplace.GetProductInfoAsync, marketplace, game.PlaceId)
+		if ok and type(info.Name) == "string" then
+			placeName = info.Name
+			render()
+		end
+	end
+end)
+
+local button = plugin:CreateToolbar("Eclipse Animator MCP"):CreateButton("AI Status", "Show MCP connection and recent activity", "")
 button.Click:Connect(function()
 	widget.Enabled = not widget.Enabled
 end)
-
-local connected, log = false, {}
-local function render()
-	label.Text = (connected and "● Connected to the AI app\n" or "○ Waiting for the AI app (open your AI app)...\n")
-		.. "\n"
-		.. table.concat(log, "\n")
-end
-local function note(line)
-	table.insert(log, 1, os.date("%H:%M ") .. line)
-	log[7] = nil
-	render()
-end
-render()
 
 local function round(n)
 	return math.round(n * 1e4) / 1e4
@@ -61,11 +171,36 @@ local function isRig(m)
 	return m:IsA("Model") and (m:FindFirstChildWhichIsA("Humanoid") or m:FindFirstChildWhichIsA("AnimationController")) ~= nil
 end
 
+local rigIds = setmetatable({}, { __mode = "k" })
+local function rigId(rig)
+	if not rigIds[rig] then
+		rigIds[rig] = "rig:" .. HttpService:GenerateGUID(false)
+	end
+	return rigIds[rig]
+end
+
 local function findRig(name)
+	local full, short = {}, {}
 	for _, d in workspace:GetDescendants() do
-		if isRig(d) and (d:GetFullName() == name or d.Name == name) then
-			return d
+		if isRig(d) then
+			if rigIds[d] == name then
+				return d
+			elseif d:GetFullName() == name then
+				table.insert(full, d)
+			elseif d.Name == name then
+				table.insert(short, d)
+			end
 		end
+	end
+	local matches = #full > 0 and full or short
+	if #matches == 1 then
+		return matches[1]
+	elseif #matches > 1 then
+		local choices = {}
+		for _, rig in matches do
+			table.insert(choices, rig:GetFullName() .. " (" .. rigId(rig) .. ")")
+		end
+		error("Multiple rigs named " .. name .. ". Pass a rig ID: " .. table.concat(choices, ", "), 0)
 	end
 	error("rig not found: " .. tostring(name) .. ". Call list_rigs to see the rigs in Workspace.", 0)
 end
@@ -145,22 +280,26 @@ local function editorSaves(rig)
 	return list
 end
 
--- every animation of a rig: AnimSaves (Eclipse Animator), the model itself, the Animation Editor's saves
+-- every animation of a rig: AnimSaves (Eclipse Animator), the model itself, the Animation Editor's saves.
+-- A name kept in more than one place is listed once: the first one found, the one getSequence reads.
 local function rigSequences(rig)
-	local list = {}
+	local list, seen = {}, {}
+	local function add(s)
+		if s:IsA("KeyframeSequence") and not seen[s.Name] then
+			seen[s.Name] = true
+			table.insert(list, s)
+		end
+	end
 	local saves = rig:FindFirstChild("AnimSaves")
 	for _, s in saves and saves:GetChildren() or {} do
-		if s:IsA("KeyframeSequence") then
-			table.insert(list, s)
-		end
+		add(s)
 	end
 	for _, s in rig:GetChildren() do
-		if s:IsA("KeyframeSequence") then
-			table.insert(list, s)
-		end
+		add(s)
 	end
-	local editor = editorSaves(rig)
-	table.move(editor, 1, #editor, #list + 1, list)
+	for _, s in editorSaves(rig) do
+		add(s)
+	end
 	return list
 end
 
@@ -178,19 +317,68 @@ local function getSequence(rig, name)
 	return seq
 end
 
-local function saveSequence(rig, seq)
-	local recording = ChangeHistoryService:TryBeginRecording("Eclipse MCP: save " .. seq.Name)
-	local saves = animSaves(rig)
-	local old = saves:FindFirstChild(seq.Name)
-	if old then
-		old:Destroy()
+local function saveSequence(rig, seq, args, check, batch)
+	check()
+	assert(rig:IsDescendantOf(workspace), "Rig was removed before saving")
+	local saves = rig:FindFirstChild("AnimSaves")
+	assert(not saves or saves:IsA("Folder"), "AnimSaves exists and is not a Folder")
+	local replace = {}
+	for _, existing in saves and saves:GetChildren() or {} do
+		if existing.Name == seq.Name then
+			assert(existing:IsA("KeyframeSequence"), "The name is used by a non-animation object in AnimSaves")
+			table.insert(replace, existing)
+		end
 	end
-	seq.Parent = saves
-	if recording then
+	if args.overwrite ~= true then
+		for _, existing in rigSequences(rig) do
+			if existing.Name == seq.Name then
+				local reason = "An animation named " .. seq.Name .. " already exists. Choose a new name or pass overwrite:true."
+				if batch then
+					return { skipped = seq.Name, reason = reason }
+				end
+				error(reason, 0)
+			end
+		end
+	end
+	local recording = ChangeHistoryService:TryBeginRecording("Eclipse MCP: save " .. seq.Name)
+	assert(recording, "Studio could not start an Undo recording. Stop the playtest or finish the current edit and retry.")
+	local ok, message = pcall(function()
+		seq.Parent = animSaves(rig)
+		for _, old in replace do
+			old.Parent = nil
+		end
 		ChangeHistoryService:FinishRecording(recording, Enum.FinishRecordingOperation.Commit)
+	end)
+	if not ok then
+		pcall(ChangeHistoryService.FinishRecording, ChangeHistoryService, recording, Enum.FinishRecordingOperation.Cancel)
+		error(message, 0)
 	end
 	note("Saved " .. seq.Name .. " on " .. rig.Name)
 	return { saved = seq:GetFullName(), keyframes = #seq:GetKeyframes() }
+end
+
+-- One pending draft per rig, kept out of the place until explicitly saved.
+local drafts = setmetatable({}, { __mode = "k" })
+local function finishSequence(rig, seq, args, check, audit)
+	if not args.draft then
+		local result = saveSequence(rig, seq, args, check)
+		result.audit = audit
+		return result
+	end
+	check()
+	local previous = drafts[rig]
+	local id = HttpService:GenerateGUID(false)
+	drafts[rig] = { id = id, seq = seq, audit = audit, requireClean = args.require_clean }
+	if previous then
+		previous.seq:Destroy()
+	end
+	return { draft_id = id, name = seq.Name, rig_id = rigId(rig), keyframes = #seq:GetKeyframes(), audit = audit }
+end
+
+local function getDraft(rig, id)
+	local draft = drafts[rig]
+	assert(draft and draft.id == id, "Draft expired or was replaced. Build it again for this rig.")
+	return draft
 end
 
 -- frames: { { time, poses = { [partName] = { cf, easing?, direction? } } } } -> KeyframeSequence
@@ -206,6 +394,15 @@ local function buildSequence(rig, name, loop, priority, frames)
 	for _, frame in frames do
 		local kf = Instance.new("Keyframe")
 		kf.Time = frame.time
+		if frame.name then
+			kf.Name = frame.name
+		end
+		for _, entry in frame.markers or {} do
+			local marker = Instance.new("KeyframeMarker")
+			marker.Name = entry.name
+			marker.Value = entry.value or ""
+			kf:AddMarker(marker)
+		end
 		local made = {}
 		local function poseFor(part)
 			if not made[part] then
@@ -222,7 +419,7 @@ local function buildSequence(rig, name, loop, priority, frames)
 				error("no joint drives part " .. part .. " in " .. rig.Name .. ". Use the part names from list_rigs.", 0)
 			end
 			local pose = poseFor(part)
-			pose.Weight = 1
+			pose.Weight = p.weight or 1
 			pose.CFrame = p.cf
 			pose.EasingStyle = Enum.PoseEasingStyle[p.easing or "Linear"]
 			pose.EasingDirection = Enum.PoseEasingDirection[p.direction or "In"]
@@ -394,16 +591,17 @@ local function samplePoints(seq, fps)
 end
 
 -- bundle id -> its animations, or a single animation asset id
-local function packAnimations(id)
+local function packAnimations(id, check)
 	local ok, details = pcall(AssetService.GetBundleDetailsAsync, AssetService, id)
 	if not ok then
-		return "Animation " .. id, { { name = "Animation " .. id, id = "rbxassetid://" .. id } }
+		return "Animation " .. id, { { name = "Animation " .. id, id = "rbxassetid://" .. id } }, {}
 	end
-	local list = {}
+	local list, failures = {}, {}
 	for _, item in details.Items do
 		if item.Type == "Asset" then
+			check()
 			local loaded, model = pcall(InsertService.LoadAsset, InsertService, item.Id)
-			if loaded then
+			if loaded and model then
 				local anims = {}
 				for _, a in model:GetDescendants() do
 					if a:IsA("Animation") then
@@ -414,10 +612,12 @@ local function packAnimations(id)
 					table.insert(list, { name = item.Name .. (#anims > 1 and " " .. i or ""), id = a.AnimationId })
 				end
 				model:Destroy()
+			else
+				table.insert(failures, { failed = item.Name, error = tostring(model or "Roblox returned no asset model") })
 			end
 		end
 	end
-	return details.Name, list
+	return details.Name, list, failures
 end
 
 local handlers = {}
@@ -435,7 +635,7 @@ function handlers.list_rigs()
 				table.insert(anims, s.Name)
 			end
 			-- bones stay parents-first (Root, Body, Wing1_L, Wing2_L...): their order says the chain
-			table.insert(rigs, { rig = d:GetFullName(), r6 = R6.isR6(d), parts = parts, bones = #bones > 0 and bones or nil, animations = anims })
+			table.insert(rigs, { rig = d:GetFullName(), rig_id = rigId(d), r6 = R6.isR6(d), parts = parts, bones = #bones > 0 and bones or nil, animations = anims })
 		end
 	end
 	return rigs
@@ -465,13 +665,18 @@ function handlers.get_animation(args)
 						rot = { round(math.deg(rx)), round(math.deg(ry)), round(math.deg(rz)) },
 						easing = p.EasingStyle.Name,
 						direction = p.EasingDirection.Name,
+						weight = p.Weight ~= 1 and p.Weight or nil,
 					}
 				end
 				walk(p:GetSubPoses())
 			end
 		end
 		walk(kf:GetPoses())
-		table.insert(keyframes, { time = kf.Time, poses = poses })
+		local markers = {}
+		for _, marker in kf:GetMarkers() do
+			table.insert(markers, { name = marker.Name, value = marker.Value })
+		end
+		table.insert(keyframes, { time = kf.Time, name = kf.Name, poses = poses, markers = #markers > 0 and markers or nil })
 	end
 	table.sort(keyframes, function(a, b)
 		return a.time < b.time
@@ -480,10 +685,10 @@ function handlers.get_animation(args)
 	for name in ignored do
 		table.insert(skipped, name)
 	end
-	return { loop = seq.Loop, priority = seq.Priority.Name, keyframes = keyframes, ignored = #skipped > 0 and skipped or nil }
+	return { rig_id = rigId(rig), loop = seq.Loop, priority = seq.Priority.Name, keyframes = keyframes, ignored = #skipped > 0 and skipped or nil }
 end
 
-function handlers.save_animation(args)
+function handlers.save_animation(args, check)
 	local rig = findRig(args.rig)
 	local frames = {}
 	for _, k in args.keyframes do
@@ -494,48 +699,85 @@ function handlers.save_animation(args)
 				cf = CFrame.new(pos[1], pos[2], pos[3]) * CFrame.fromEulerAnglesXYZ(math.rad(rot[1]), math.rad(rot[2]), math.rad(rot[3])),
 				easing = p.easing,
 				direction = p.direction,
+				weight = p.weight,
 			}
 		end
-		table.insert(frames, { time = k.time, poses = poses })
+		table.insert(frames, { time = k.time, name = k.name, markers = k.markers, poses = poses })
 	end
-	return saveSequence(rig, buildSequence(rig, args.name, args.loop, args.priority, frames))
+	return finishSequence(rig, buildSequence(rig, args.name, args.loop, args.priority, frames), args, check)
+end
+
+function handlers.save_animation_draft(args, check)
+	local rig = findRig(args.rig)
+	local draft = getDraft(rig, args.draft_id)
+	assert(not draft.requireClean or draft.audit.ok, "This draft must pass the R6 audit before saving. Review its audit notes and rebuild.")
+	local seq = draft.seq:Clone()
+	seq.Name = args.name or seq.Name
+	local result = saveSequence(rig, seq, args, check)
+	result.audit = draft.audit
+	drafts[rig] = nil
+	draft.seq:Destroy()
+	return result
 end
 
 local previewing = {}
-function handlers.preview_animation(args)
+function handlers.preview_animation(args, check)
 	local rig = findRig(args.rig)
-	local seq = getSequence(rig, args.name)
+	assert((args.name ~= nil) ~= (args.draft_id ~= nil), "Provide either name or draft_id")
+	local seq = args.draft_id and getDraft(rig, args.draft_id).seq or getSequence(rig, args.name)
+	check()
 	if previewing[rig] then
 		previewing[rig]()
 	end
 	local anim = Instance.new("Animation")
 	anim.AnimationId = KeyframeSequenceProvider:RegisterKeyframeSequence(seq)
 	local animator, temporary = getAnimator(rig)
-	local track = animator:LoadAnimation(anim)
-	track.Looped = true
-	track:Play(0)
-	local hold = args.at -- freeze on one moment instead of playing
-	if hold then
-		local waited = 0
-		while track.Length == 0 and waited < 3 do
-			waited += task.wait()
-		end
-		track:AdjustSpeed(0)
-		track.TimePosition = math.clamp(hold, 0, track.Length)
-		animator:StepAnimations(0)
+	local transforms = {}
+	for _, m in select(2, rigJoints(rig)) do
+		transforms[m.inst] = m.inst.Transform
 	end
-	local conn
+	local conn, track
 	local function stop()
-		conn:Disconnect()
+		if conn then
+			conn:Disconnect()
+		end
 		previewing[rig] = nil
-		track:Stop(0)
-		track:Destroy()
-		for _, m in select(2, rigJoints(rig)) do
-			m.inst.Transform = CFrame.identity -- leave the rig in its rest pose
+		if track then
+			track:Stop(0)
+			track:Destroy()
+		end
+		for joint, transform in transforms do
+			if joint:IsDescendantOf(rig) then
+				joint.Transform = transform
+			end
 		end
 		if temporary then
 			animator:Destroy()
 		end
+		anim:Destroy()
+	end
+	previewing[rig] = stop
+	local hold = args.at -- freeze on one moment instead of playing
+	local ok, message = pcall(function()
+		track = animator:LoadAnimation(anim)
+		track.Looped = true
+		track:Play(0)
+		if hold then
+			local waited = 0
+			while track.Length == 0 and waited < 3 and previewing[rig] == stop do
+				waited += task.wait()
+			end
+			assert(previewing[rig] == stop, "Preview stopped")
+			track:AdjustSpeed(0)
+			track.TimePosition = math.clamp(hold, 0, track.Length)
+			animator:StepAnimations(0)
+		end
+	end)
+	if not ok then
+		if previewing[rig] == stop then
+			stop()
+		end
+		error(message, 0)
 	end
 	local left = args.seconds or 6
 	conn = RunService.Heartbeat:Connect(function(dt)
@@ -543,9 +785,12 @@ function handlers.preview_animation(args)
 		if left <= 0 or not rig.Parent then
 			return stop()
 		end
-		animator:StepAnimations(hold and 0 or dt)
+		local stepped, err = pcall(animator.StepAnimations, animator, hold and 0 or dt)
+		if not stepped then
+			stop()
+			note("Preview stopped: " .. tostring(err), true)
+		end
 	end)
-	previewing[rig] = stop
 	game:GetService("Selection"):Set({ rig })
 	note("Previewing " .. seq.Name)
 	return {
@@ -556,7 +801,7 @@ function handlers.preview_animation(args)
 	}
 end
 
-function handlers.retarget(args)
+function handlers.retarget(args, check)
 	local rig = findRig(args.rig)
 	local frames = {}
 	for _, f in args.frames do
@@ -566,21 +811,25 @@ function handlers.retarget(args)
 		end
 		table.insert(frames, { t = f.t, p = p })
 	end
-	return saveSequence(rig, retarget(rig, args.name, args.loop, frames))
+	return saveSequence(rig, retarget(rig, args.name, args.loop, frames), args, check)
 end
 
-function handlers.import_pack(args)
+local CANCELLED = "Studio command cancelled or expired."
+
+function handlers.import_pack(args, check)
 	local rig = findRig(args.rig)
 	local parts = {}
-	for _, m in select(2, rigJoints(rig)) do
+	local _, joints = rigJoints(rig)
+	for _, m in joints do
 		parts[m.Part1.Name] = true
 	end
-	local packName, list = packAnimations(args.id)
-	if #list == 0 then
+	check()
+	local packName, list, results = packAnimations(args.id, check)
+	if #list == 0 and #results == 0 then
 		error("no animations found in pack " .. args.id, 0)
 	end
-	local results = {}
 	for _, a in list do
+		check()
 		local ok, result = pcall(function()
 			local seq = KeyframeSequenceProvider:GetKeyframeSequenceAsync(a.id):Clone() -- the original is a shared cache entry
 			if #seq:GetKeyframes() == 0 then
@@ -594,10 +843,13 @@ function handlers.import_pack(args)
 			end
 			if direct then
 				seq.Name = a.name
-				return saveSequence(rig, seq)
+				return saveSequence(rig, seq, args, check, true)
 			end
-			return saveSequence(rig, retarget(rig, a.name, seq.Loop, samplePoints(seq, 30)))
+			return saveSequence(rig, retarget(rig, a.name, seq.Loop, samplePoints(seq, 30)), args, check, true)
 		end)
+		if not ok and result == CANCELLED then
+			error(result, 0)
+		end
 		table.insert(results, ok and result or { failed = a.name, error = tostring(result) })
 	end
 	return { pack = packName, animations = results }
@@ -612,20 +864,25 @@ local function r6Rig(name)
 	return rig
 end
 
-local function saveAudited(rig, seq, audit)
-	local out = saveSequence(rig, seq)
-	out.audit = audit
-	return out
+local function r6BodySizes(rig)
+	local sizes = {}
+	for _, name in { "Torso", "Right Leg", "Left Leg" } do
+		local part = rig:FindFirstChild(name)
+		if part and part:IsA("BasePart") then
+			sizes[name] = part.Size
+		end
+	end
+	return sizes
 end
 
-function handlers.save_r6_animation(args)
+function handlers.save_r6_animation(args, check)
 	local rig = r6Rig(args.rig)
-	local seq, audit = R6.build(args)
-	if args.require_clean and not audit.ok then
+	local seq, audit = R6.build(args, r6BodySizes(rig))
+	if args.require_clean and not audit.ok and not args.draft then
 		seq:Destroy()
 		error("not saved, the audit found problems:\n- " .. table.concat(audit.notes, "\n- "), 0)
 	end
-	return saveAudited(rig, seq, audit)
+	return finishSequence(rig, seq, args, check, audit)
 end
 
 function handlers.study_animation(args)
@@ -633,25 +890,40 @@ function handlers.study_animation(args)
 	return R6.study(seq, { keys = args.frames, fit = args.fit, tip = args.tip, rootLegs = args.root_legs })
 end
 
-function handlers.smooth_r6_animation(args)
+function handlers.smooth_r6_animation(args, check)
 	local rig = r6Rig(args.rig)
 	local seq, audit = R6.smooth(getSequence(rig, args.name), {
 		name = args.new_name or (args.name .. " Smooth"),
 		tension = args.tension,
 		weight = args.weight,
 		tolerance = args.tolerance,
-	})
-	return saveAudited(rig, seq, audit)
+	}, r6BodySizes(rig))
+	return finishSequence(rig, seq, args, check, audit)
 end
 
-function handlers.import_r6_kit(args)
+function handlers.import_r6_kit(args, check)
 	local rig = r6Rig(args.rig)
 	local results = {}
+	local sizes = r6BodySizes(rig)
+	assert(not args.draft or (args.names and #args.names == 1), "Choose one R6 clip name for a draft")
 	for _, name in args.names or R6.kitNames() do
+		check()
 		local ok, result = pcall(function()
-			local seq, audit = R6.kit(name)
-			return saveAudited(rig, seq, audit)
+			local seq, audit = R6.kit(name, sizes)
+			if args.draft then
+				return finishSequence(rig, seq, { draft = true, require_clean = args.allow_audit_warnings ~= true }, check, audit)
+			end
+			if not audit.ok and args.allow_audit_warnings ~= true then
+				seq:Destroy()
+				return { skipped = name, reason = "Full R6 audit flagged this clip.", audit = audit }
+			end
+			local saved = saveSequence(rig, seq, args, check, true)
+			saved.audit = audit
+			return saved
 		end)
+		if not ok and result == CANCELLED then
+			error(result, 0)
+		end
 		table.insert(results, ok and result or { failed = name, error = tostring(result) })
 	end
 	return results
@@ -660,34 +932,64 @@ end
 local active = true
 plugin.Unloading:Connect(function()
 	active = false
+	if themeConnection then themeConnection:Disconnect() end
 	for _, stop in previewing do
 		stop()
+	end
+	for _, draft in drafts do
+		draft.seq:Destroy()
 	end
 end)
 
 task.spawn(function()
 	while active do
-		local ok, res = pcall(HttpService.RequestAsync, HttpService, { Url = URL .. "/poll", Method = "GET" })
-		if connected ~= (ok and res.StatusCode < 300) then
-			connected = not connected
+		local pollUrl = URL .. "/poll" .. sessionQuery .. "&place_id=" .. game.PlaceId .. "&place=" .. HttpService:UrlEncode(placeName)
+		local ok, res = pcall(HttpService.RequestAsync, HttpService, { Url = pollUrl, Method = "GET" })
+		if not active then
+			break
+		end
+		local wasConnected = ok and (res.StatusCode == 200 or res.StatusCode == 204)
+		if connected ~= wasConnected then
+			connected = wasConnected
 			render()
 		end
 		if ok and res.StatusCode == 200 then
-			local cmd = HttpService:JSONDecode(res.Body)
-			local handler = handlers[cmd.tool]
+			local decoded, cmd = pcall(HttpService.JSONDecode, HttpService, res.Body)
+			if not decoded or type(cmd) ~= "table" or type(cmd.id) ~= "string" or type(cmd.deadline) ~= "number" then
+				note("Invalid Studio bridge command. Update both the server and plugin.", true)
+				task.wait(2)
+				continue
+			end
+			local function check()
+				local now = DateTime.now().UnixTimestampMillis
+				if not active or now >= cmd.deadline then
+					error(CANCELLED, 0)
+				end
+				local sent, permit = pcall(HttpService.RequestAsync, HttpService, {
+					Url = URL .. "/permit" .. sessionQuery .. "&id=" .. HttpService:UrlEncode(cmd.id),
+					Method = "GET",
+				})
+				if not sent or permit.StatusCode ~= 204 or not active or DateTime.now().UnixTimestampMillis >= cmd.deadline then
+					error(CANCELLED, 0)
+				end
+			end
 			local good, out = pcall(function()
+				local handler = handlers[cmd.tool]
 				assert(handler, "unknown tool " .. tostring(cmd.tool))
-				return handler(cmd.args or {})
+				note("AI command: " .. cmd.tool)
+				return handler(cmd.args or {}, check)
 			end)
 			if not good then
-				note("Error: " .. tostring(out))
+				note("Error: " .. tostring(out), true)
 			end
-			pcall(HttpService.RequestAsync, HttpService, {
-				Url = URL .. "/result",
-				Method = "POST",
-				Headers = { ["Content-Type"] = "application/json" },
-				Body = HttpService:JSONEncode({ id = cmd.id, ok = good, result = good and out or nil, error = not good and tostring(out) or nil }),
-			})
+			pcall(function()
+				HttpService:RequestAsync({
+					Url = URL .. "/result" .. sessionQuery,
+					Method = "POST",
+					Headers = { ["Content-Type"] = "application/json" },
+					Body = HttpService:JSONEncode({ id = cmd.id, ok = good, result = good and out or nil, error = not good and tostring(out) or nil }),
+				})
+			end)
 		elseif not ok or res.StatusCode ~= 204 then
 			task.wait(2) -- server not running yet
 		end
