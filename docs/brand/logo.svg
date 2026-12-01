@@ -1,0 +1,42 @@
+
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="ibg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#131c33"/><stop offset="1" stop-color="#070b16"/>
+    </linearGradient>
+    <linearGradient id="icorona" x1="0.15" y1="0.9" x2="0.85" y2="0.1">
+      <stop offset="0" stop-color="#FFD36B"/><stop offset="0.45" stop-color="#FF8A3D"/><stop offset="1" stop-color="#FF8A3D" stop-opacity="0.15"/>
+    </linearGradient>
+    <radialGradient id="ihalo" cx="0.42" cy="0.58" r="0.5">
+      <stop offset="0.55" stop-color="#FF9A45" stop-opacity="0.35"/><stop offset="1" stop-color="#FF9A45" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="imoon" cx="0.6" cy="0.35" r="0.75">
+      <stop offset="0" stop-color="#1b2645"/><stop offset="1" stop-color="#0a0f1f"/>
+    </radialGradient>
+    <filter id="iglow" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="9"/></filter>
+    <filter id="isoft" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="3"/></filter>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#ibg)"/>
+  <circle cx="244" cy="268" r="190" fill="url(#ihalo)"/>
+  <!-- corona -->
+  <circle cx="244" cy="268" r="132" fill="none" stroke="url(#icorona)" stroke-width="22" filter="url(#iglow)" opacity="0.9"/>
+  <circle cx="244" cy="268" r="132" fill="none" stroke="url(#icorona)" stroke-width="9"/>
+  <!-- moon, offset up-right -->
+  <circle cx="266" cy="246" r="128" fill="url(#imoon)"/>
+  <!-- motion path across the disc -->
+  <path d="M 96 380 C 190 360, 300 250, 420 132" fill="none" stroke="#5BE3D6" stroke-width="5" stroke-linecap="round" stroke-dasharray="2 16" opacity="0.75"/>
+  <!-- keyframes -->
+  <g fill="#5BE3D6">
+    
+    <rect x="-13" y="-13" width="26" height="26" rx="3" transform="translate(300 258) rotate(45)" opacity="0.8"/>
+  </g>
+  <!-- diamond-ring flare = the active keyframe -->
+  <g transform="translate(152 362)">
+    <circle r="34" fill="#FFE3A3" filter="url(#iglow)" opacity="0.9"/>
+    <rect x="-19" y="-19" width="38" height="38" rx="4" transform="rotate(45)" fill="#FFF4D6"/>
+  </g>
+  <g transform="translate(420 132)">
+    <rect x="-17" y="-17" width="34" height="34" rx="4" transform="rotate(45)" fill="#5BE3D6" filter="url(#isoft)" opacity="0.7"/>
+    <rect x="-15" y="-15" width="30" height="30" rx="4" transform="rotate(45)" fill="#5BE3D6"/>
+  </g>
+</svg>

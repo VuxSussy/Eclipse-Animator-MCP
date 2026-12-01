@@ -1,14 +1,69 @@
+<p align="center"><img src="docs/brand/banner.png" width="100%" alt="Eclipse Animator MCP: describe a move, get a Roblox animation"></p>
+
 # Eclipse Animator MCP
 
-Make Roblox animations by talking to Claude. This MCP server lets an AI agent (Claude Desktop, Claude Code, …) create, enhance and import animations in the open Roblox Studio place. Every animation lands in the rig's `AnimSaves` folder, where [Eclipse Animator](https://create.roblox.com/store) lists and opens it for polishing.
+Describe a move, get a Roblox animation. This MCP server lets an AI agent create, enhance and import animations in the open Roblox Studio place. Every animation lands in the rig's `AnimSaves` folder, where [Eclipse Animator](https://create.roblox.com/store) lists and opens it for polishing.
+
+<p align="center">
+  <img src="docs/showcase/phoenix-soar.gif" width="49%" alt="A phoenix bone rig flapping once and gliding, animated through the MCP server">
+  <img src="docs/showcase/hero-stretch.gif" width="49%" alt="An R6 character stretching, built with the R6 kit">
+</p>
 
 ```
-Claude ──stdio──> server.js ──HTTP 127.0.0.1:44755──> Studio plugin ──> Workspace.<Rig>.AnimSaves
-                     │
-                     └── video_pose.py (MediaPipe) for video import
+AI agent ──stdio──> server.js ──HTTP 127.0.0.1:44755──> Studio plugin ──> Workspace.<Rig>.AnimSaves
+                       │
+                       └── video_pose.py (MediaPipe) for video import
 ```
 
 This repo does **not** include Eclipse Animator or any of its code. You need your own licensed copy of the plugin.
+
+> [!NOTE]
+> This is a helper that makes animating faster and easier. It does not fully replace animating by hand. Use it to block out a prototype quickly, then open the clip in Eclipse Animator and refine the timing, poses and details yourself.
+
+## Showcase
+
+These results come from one AI chat in one Studio session. The agent used this server's tools on two rigs: a phoenix with a 13-bone skinned mesh, and an R6 character standing in a corridor. Each frame is the Studio viewport, posed by `preview_animation` with `at`.
+
+### Phoenix: a bone rig keyed by name
+
+<p align="center"><img src="docs/showcase/phoenix-soar-glide.jpg" width="80%" alt="The phoenix gliding with its wings spread"></p>
+
+`list_rigs` found the phoenix's 13 bones (Root, Body, Neck, Head, Tail1-3, Wing1-3 left and right). Before posing, the agent read the clip that came with the model (`PhoenixFly`) with `get_animation` to learn the bone axes: on the wings, X drives the flap and Z the spread, and the right wing mirrors the left.
+
+| Step | Tool | Result |
+|------|------|--------|
+| New clip **Phoenix Soar** | `save_animation` | 5 key poses (wings up, downstroke, glide, glide, wings up), 2 s loop. The downstroke eases out fast, the glide holds, and the tail and neck counter the body |
+| Thin the imported flap | `optimize_animation` | `PhoenixFly`: 41 keyframes and 574 pose keys became 21 and 68 (88% fewer pose keys), within 2° and 0.025 studs |
+| Push the flap further | `enhance_animation` | `PhoenixFly Enhanced`: stronger poses and ease-in-out, ready to compare with the original |
+
+### R6 character: the R6 kit
+
+<p align="center"><img src="docs/showcase/hero-stretch-peak.jpg" width="80%" alt="The R6 character at the top of the stretch"></p>
+
+| Step | Tool | Result |
+|------|------|--------|
+| Read an existing walk | `study_animation` | 7.2 s, 83 keyframes, 14 `Footstep` and 5 `Cut` markers, 19 studs of travel, leg slides up to 0.33 studs |
+| Check the reference kit on this body | `import_r6_kit` | 24 clips audited against the character's part sizes. `Idle` passed and was imported. The other 23 were skipped because a thigh sinks into the torso |
+| New clip **Big Stretch** | `save_r6_animation` | 6 key poses written as named angles (lean, nod, raise, spread) on grounded, pelvis-hung legs. Baked to 83 keyframes and 2.87 s with medium weight. The audit was clean on the first save: arms slide 0.20 studs (budget 1.0), legs 0.17 (budget 1.5) |
+
+### Camera: moving shots on an Eclipse camera rig
+
+An Eclipse camera rig is a small Motor6D rig (`CamPart`, `CamTarget`, `FovPart`…), so `list_rigs` sees it and `save_animation` can key its `CamPart`. The agent planned each shot with `camera_guide` (subject, move, framing, FOV), turned the path into `CamPart` keys, and previewed the camera and the subject together at the same time. The left GIF is what the camera sees. The right GIF is a wide view of the same moment, with a yellow box standing in for the camera.
+
+| What the camera sees | Where the camera is |
+|:---:|:---:|
+| <img src="docs/showcase/phoenix-camera-view.gif" width="100%" alt="Camera view orbiting the phoenix"> | <img src="docs/showcase/phoenix-camera-path.gif" width="100%" alt="Wide view of the camera orbiting the phoenix"> |
+| **Orbit:** 4 s, 200° around the phoenix while it plays *Phoenix Soar*. The camera closes from 24 to 18 studs and sinks from 9 studs above to eye level. 17 keys, FOV 45 | |
+| <img src="docs/showcase/hero-camera-view.gif" width="100%" alt="Camera pushing in on the R6 character during the stretch"> | <img src="docs/showcase/hero-camera-path.gif" width="100%" alt="Wide view of the camera pushing in on the R6 character"> |
+| **Push-in:** 2.9 s, timed to *Big Stretch*. A 60° arc from a high wide shot to a low medium shot, 10.5 to 6 studs. 13 keys, FOV 40 | |
+
+### Try it
+
+- *"Make the phoenix do one slow, heavy flap and then glide. Loop it."*
+- *"Thin out the PhoenixFly keyframes but keep how it looks."*
+- *"My R6 guy just finished work. Make him stretch and let his arms drop."*
+- *"Orbit the camera around the phoenix while it flies, and end at eye level."*
+- *"Push the camera in on my character during the stretch."*
 
 ## What it can do
 
