@@ -2,7 +2,7 @@
 
 # Eclipse Animator MCP
 
-Describe a move, get a Roblox animation. This MCP server lets an AI agent create, enhance and import animations in the open Roblox Studio place. Every animation lands in the rig's `AnimSaves` folder, where [Eclipse Animator](https://create.roblox.com/store) lists and opens it for polishing.
+Describe a move, get a Roblox animation. This MCP server lets an AI agent create, enhance and import animations in the open Roblox Studio place.
 
 <p align="center">
   <img src="docs/showcase/phoenix-soar.gif" width="49%" alt="A phoenix bone rig flapping once and gliding, animated through the MCP server">
