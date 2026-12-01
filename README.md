@@ -17,6 +17,7 @@ This repo does **not** include Eclipse Animator or any of its code. You need you
 | `list_studio_sessions` | Connected Studio windows, place names and session IDs |
 | `list_rigs` | Rigs in Workspace, their IDs, animatable parts and saved animations |
 | `get_animation` / `save_animation` | Read or write keyframes with names, markers and pose weights |
+| `optimize_animation` | Thin dense linear keys per joint and report the keyframe and pose counts |
 | `preview_animation` / `save_animation_draft` | Compare a draft with the saved clip in the viewport, then save the draft you choose |
 | `enhance_animation` | Stronger poses, ease-in-out, overshoot-and-settle on big moves, seamless loops, speed. Saves as `<name> Enhanced` |
 | `import_animation_pack` | Put a Roblox animation pack (Ninja, Robot, Stylish… or any bundle/animation ID/link) on a rig. R15 packs are adapted to R6 and custom rigs automatically |
@@ -70,6 +71,12 @@ When updating, rerun the installer to rebuild the Studio plugin alongside the se
 3. Call `save_animation_draft` with the `draft_id` and optionally a different `name`. Existing animation names require `overwrite: true`. Overwrite replaces matches in `AnimSaves`. A same-named clip stored elsewhere is shadowed by the new clip.
 
 Pack imports report saved, skipped, and failed items. Studio checks whether the MCP call is still active before each save. Ctrl+Z in Studio can revert a completed save.
+
+## Reduce dense keyframes
+
+Use `optimize_animation` on a saved Roblox KeyframeSequence. The default copy is named `<name> Optimized`. Pass `draft: true` to compare it with the original before saving. The tool samples the original movement between keys and retains keys where a simplified curve would deviate by more than the requested tolerance (default 2° and 0.025 studs in local joint space). Marker frames, named frames, endpoints, and eased transitions are protected.
+
+Use `optimize: {}` with `save_animation` to thin sampled input. Video import applies the same defaults automatically. Use `optimize: false` on video import to keep every sample. For an open Eclipse project with private camera or timeline data, export a standard Roblox KeyframeSequence and apply the tool to the exported rig clip.
 
 ## Poses
 

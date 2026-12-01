@@ -61,7 +61,7 @@ async function ready(client, count) {
 test('tool calls round-trip through Studio and preserve clip metadata', { timeout: 10000 }, async t => {
   const client = await start(t)
   const { tools } = await client.listTools()
-  for (const name of ['list_rigs', 'list_studio_sessions', 'get_animation', 'save_animation_draft', 'preview_animation', 'import_animation_pack', 'video_to_animation', 'r6_guide', 'save_r6_animation', 'smooth_r6_animation', 'study_animation', 'import_r6_kit', 'enhance_animation', 'save_animation']) {
+  for (const name of ['list_rigs', 'list_studio_sessions', 'get_animation', 'optimize_animation', 'save_animation_draft', 'preview_animation', 'import_animation_pack', 'video_to_animation', 'r6_guide', 'save_r6_animation', 'smooth_r6_animation', 'study_animation', 'import_r6_kit', 'enhance_animation', 'save_animation']) {
     const entry = tools.find(item => item.name === name)
     assert.ok(entry?.title && entry.annotations, name)
   }
@@ -132,6 +132,14 @@ test('tool calls round-trip through Studio and preserve clip metadata', { timeou
   assert.equal(play.args.draft_id, 'draft-1')
   await plugin.result(play, { at: 0 })
   assert.equal(data(await preview).at, 0)
+
+  const optimizeArgs = { rig: 'rig:1', name: 'Walk', draft: true, rotation_error: 2, position_error: 0.025 }
+  const optimize = tool(client, 'optimize_animation', optimizeArgs)
+  const optimizeCommand = await plugin.next()
+  assert.equal(optimizeCommand.tool, 'optimize_animation')
+  assert.deepEqual(optimizeCommand.args, optimizeArgs)
+  await plugin.result(optimizeCommand, { draft_id: 'draft-2', optimization: { keyframes_before: 120, keyframes_after: 35 } })
+  assert.equal(data(await optimize).optimization.keyframes_after, 35)
 })
 
 test('sessions isolate commands across MCP clients and revoke cancelled writes', { timeout: 10000 }, async t => {

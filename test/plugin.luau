@@ -103,7 +103,7 @@ local undo = {
 }
 
 local signal = { Connect = function() end }
-local script = { WaitForChild = function(self) return self end }
+local script = { WaitForChild = function(self) return self end, R6 = {} }
 local tasks = {}
 local statusWidget
 local studio = { Theme = { GetColor = function() return roblox.Color3.new() end }, ThemeChanged = signal }

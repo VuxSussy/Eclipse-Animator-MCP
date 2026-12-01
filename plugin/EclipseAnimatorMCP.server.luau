@@ -7,6 +7,7 @@ local InsertService = game:GetService("InsertService")
 local Players = game:GetService("Players")
 local KeyframeSequenceProvider = game:GetService("KeyframeSequenceProvider")
 local R6 = require(script:WaitForChild("R6"):WaitForChild("R6Bridge")) -- the R6 animation kit
+local KeyframeReduction = require(script.R6.KeyframeReduction)
 
 if RunService:IsRunning() then
 	return
@@ -704,7 +705,23 @@ function handlers.save_animation(args, check)
 		end
 		table.insert(frames, { time = k.time, name = k.name, markers = k.markers, poses = poses })
 	end
-	return finishSequence(rig, buildSequence(rig, args.name, args.loop, args.priority, frames), args, check)
+	local seq = buildSequence(rig, args.name, args.loop, args.priority, frames)
+	local optimization = args.optimize and KeyframeReduction.run(seq, args.optimize)
+	local result = finishSequence(rig, seq, args, check)
+	result.optimization = optimization
+	return result
+end
+
+function handlers.optimize_animation(args, check)
+	local rig = findRig(args.rig)
+	local source = getSequence(rig, args.name)
+	assert(not source:FindFirstChild("EclipseKeyframeData"), "Export this Eclipse project as a standard Roblox KeyframeSequence before optimizing.")
+	local seq = source:Clone()
+	seq.Name = args.new_name or (args.name .. " Optimized")
+	local optimization = KeyframeReduction.run(seq, args)
+	local result = finishSequence(rig, seq, args, check)
+	result.optimization = optimization
+	return result
 end
 
 function handlers.save_animation_draft(args, check)
@@ -811,7 +828,11 @@ function handlers.retarget(args, check)
 		end
 		table.insert(frames, { t = f.t, p = p })
 	end
-	return saveSequence(rig, retarget(rig, args.name, args.loop, frames), args, check)
+	local seq = retarget(rig, args.name, args.loop, frames)
+	local optimization = args.optimize ~= false and KeyframeReduction.run(seq, {}) or nil
+	local result = saveSequence(rig, seq, args, check)
+	result.optimization = optimization
+	return result
 end
 
 local CANCELLED = "Studio command cancelled or expired."

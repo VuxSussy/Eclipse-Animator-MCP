@@ -95,6 +95,38 @@ test("smooth rebuilds a clip on the curve, keeps length and markers", function()
 	assert(#audit.markers == #before.markers, "markers kept")
 end)
 
+test("optimizer thins straight runs and preserves direction changes, markers and easing", function()
+	local sequence = roblox.Instance.new("KeyframeSequence")
+	for i = 0, 10 do
+		local frame = roblox.Instance.new("Keyframe")
+		frame.Time = i * 0.1
+		frame.Parent = sequence
+		local root = roblox.Instance.new("Pose")
+		root.Name, root.Weight, root.Parent = "Root", 0, frame
+		local pose = roblox.Instance.new("Pose")
+		pose.Name, pose.Weight, pose.Parent = "Arm", 1, root
+		pose.CFrame = roblox.CFrame.new(math.min(i, 5) * 0.1, 0, 0)
+		if i == 8 then pose.EasingStyle = roblox.Enum.PoseEasingStyle.Constant end
+		if i == 3 then
+			local marker = roblox.Instance.new("KeyframeMarker")
+			marker.Name, marker.Value, marker.Parent = "Hit", "left", frame
+		end
+	end
+	local reduced = sequence:Clone()
+	local report = load("KeyframeReduction").run(reduced, { rotation_error = 2, position_error = 0.01 })
+	assert(report.keyframes_before == 11 and report.keyframes_after == 7, json(report))
+	assert(#sequence:GetChildren() == 11)
+	local Sequence = load("Sequence")
+	local original, optimized = Sequence.read(sequence), Sequence.read(reduced)
+	assert(optimized.markers[1].value == "left" and optimized.markers[1].t == original.markers[1].t)
+	assert(optimized.length == original.length)
+	for i = 0, 100 do
+		local a = Sequence.evaluate(original.tracks.Arm, i / 100)
+		local b = Sequence.evaluate(optimized.tracks.Arm, i / 100)
+		assert((a.Position - b.Position).Magnitude <= 0.01)
+	end
+end)
+
 if failed > 0 then
 	error(failed .. " R6 test(s) failed")
 end

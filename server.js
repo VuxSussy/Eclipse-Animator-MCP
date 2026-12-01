@@ -39,6 +39,10 @@ const animation = {
   })).min(1),
 }
 const rig = z.string().describe('Rig ID or full name from list_rigs (e.g. "Workspace.Rig"). A short name must be unique.')
+const reduction = {
+  rotation_error: z.number().min(0.1).max(15).optional().describe('Rotation tolerance in degrees. Default 2.'),
+  position_error: z.number().min(0.001).max(0.5).optional().describe('Translation tolerance in studs. Default 0.025.'),
+}
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const run = promisify(execFile)
@@ -84,6 +88,7 @@ const server = new McpServer({ name: 'eclipse-animator', title: 'Eclipse Animato
 - After creating or changing an animation, call preview_animation so the user sees it move in the viewport, then ask if they want changes.
 - Animations are saved in the rig's AnimSaves folder; the user opens them in Eclipse Animator to polish. Use overwrite only when asked to replace an existing clip. If multiple Studio windows are connected, call list_studio_sessions and pass the selected studio ID to each tool.
 - To compare edits before saving, build with draft:true, preview by draft_id, and save with save_animation_draft. Preview the saved original by name.
+- For hand-authored moves, place keys at pose changes and timing beats. For densely sampled clips, use optimize_animation to make a previewable reduced copy or set optimize:{} when saving sampled poses.
 - Pose rot is in degrees around the joint's own axes, which differ between rigs: read an existing animation with get_animation to learn them, and check with preview_animation.
 - Bone rigs (list_rigs shows bones, e.g. a phoenix or dragon): key bones by name like parts. A bone's rot and pos are in its own axes, often nothing like the world's: read an existing animation with get_animation first, and preview before building a whole clip.
 - For camera framing, FOV, moving shots, or cutscenes, start with camera_guide. Use it alongside rig tools when timing a shot to an existing clip. Camera tracks are edited in Eclipse Animator.
@@ -112,8 +117,20 @@ server.registerTool('save_animation', {
   title: 'Save animation',
   annotations: { destructiveHint: true, idempotentHint: true, openWorldHint: false },
   description: 'Save keyframes to AnimSaves or create an in-memory draft for preview. Existing clips require overwrite:true.',
-  inputSchema: { studio, rig, name: z.string().min(1), overwrite, draft, ...animation },
+  inputSchema: {
+    studio, rig, name: z.string().min(1), overwrite, draft, ...animation,
+    optimize: z.object(reduction).optional().describe('Thin sampled linear motion. Omit for directly authored key poses.'),
+  },
 }, text('save_animation'))
+server.registerTool('optimize_animation', {
+  title: 'Optimize animation keyframes',
+  annotations: { destructiveHint: true, idempotentHint: false, openWorldHint: false },
+  description: 'Reduce dense, linearly sampled motion per joint. Keeps timing, marker frames, named keyframes and eased segments. Returns before/after counts. Save a new copy or use draft:true to preview first.',
+  inputSchema: {
+    studio, rig, name: z.string().min(1), new_name: z.string().min(1).optional().describe('Default "<name> Optimized".'),
+    overwrite, draft, ...reduction,
+  },
+}, text('optimize_animation', 60))
 const draftId = z.string().min(1).describe('Draft ID returned by a builder with draft:true.')
 server.registerTool('save_animation_draft', {
   title: 'Save animation draft',
@@ -172,12 +189,13 @@ server.registerTool('video_to_animation', {
     fps: z.number().min(5).max(60).optional().describe('Keyframes per second. Default 30.'),
     start: z.number().min(0).optional().describe('Start time in seconds. Default 0.'),
     end: z.number().min(0).optional().describe('End time in seconds. Default: end of video.'),
+    optimize: z.boolean().optional().describe('Reduce redundant sampled keys. Default true.'),
   },
-}, async ({ studio, rig, overwrite, video_path, name, loop, fps = 30, start = 0, end = 0 }, { signal }) => {
+}, async ({ studio, rig, overwrite, video_path, name, loop, fps = 30, start = 0, end = 0, optimize }, { signal }) => {
   if (end && end <= start) throw new Error('End time must be later than start time.')
   studio = await call('$select', { studio }, 30, signal)
   const frames = await videoFrames(video_path, fps, start, end, signal)
-  return reply(await call('retarget', { studio, rig, overwrite, name, loop, frames }, 120, signal))
+  return reply(await call('retarget', { studio, rig, overwrite, name, loop, frames, optimize }, 120, signal))
 })
 
 // R6 kit (github.com/VuxSussy/ultimate-r6-animation-design, vendored in plugin/R6 and r6-guide)
