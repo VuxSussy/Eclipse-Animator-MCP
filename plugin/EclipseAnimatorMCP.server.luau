@@ -8,6 +8,7 @@ local Players = game:GetService("Players")
 local KeyframeSequenceProvider = game:GetService("KeyframeSequenceProvider")
 local R6 = require(script:WaitForChild("R6"):WaitForChild("R6Bridge")) -- the R6 animation kit
 local KeyframeReduction = require(script.R6.KeyframeReduction)
+local Vfx = require(script.Vfx)
 
 if RunService:IsRunning() then
 	return
@@ -318,7 +319,29 @@ local function getSequence(rig, name)
 	return seq
 end
 
-local function saveSequence(rig, seq, args, check, batch)
+local function recordEdit(label, apply)
+	local recording = ChangeHistoryService:TryBeginRecording(label)
+	assert(recording, "Studio could not start an Undo recording. Stop the playtest or finish the current edit and retry.")
+	local ok, message = pcall(function()
+		apply()
+		ChangeHistoryService:FinishRecording(recording, Enum.FinishRecordingOperation.Commit)
+	end)
+	if not ok then
+		pcall(ChangeHistoryService.FinishRecording, ChangeHistoryService, recording, Enum.FinishRecordingOperation.Cancel)
+		error(message, 0)
+	end
+end
+
+local function commitVfx(rig, seq, plan, replace)
+	recordEdit("Eclipse MCP: add effects to " .. seq.Name, function()
+		Vfx.applyMarkers(seq, plan, replace)
+		Vfx.applyAttachments(rig, plan, isRig)
+	end)
+	note("Added effects to " .. seq.Name .. " on " .. rig.Name)
+	return { saved = seq:GetFullName(), keyframes = #seq:GetKeyframes() }
+end
+
+local function saveSequence(rig, seq, args, check, batch, applyEffects)
 	check()
 	assert(rig:IsDescendantOf(workspace), "Rig was removed before saving")
 	local saves = rig:FindFirstChild("AnimSaves")
@@ -341,26 +364,31 @@ local function saveSequence(rig, seq, args, check, batch)
 			end
 		end
 	end
-	local recording = ChangeHistoryService:TryBeginRecording("Eclipse MCP: save " .. seq.Name)
-	assert(recording, "Studio could not start an Undo recording. Stop the playtest or finish the current edit and retry.")
-	local ok, message = pcall(function()
+	recordEdit("Eclipse MCP: save " .. seq.Name, function()
 		seq.Parent = animSaves(rig)
 		for _, old in replace do
 			old.Parent = nil
 		end
-		ChangeHistoryService:FinishRecording(recording, Enum.FinishRecordingOperation.Commit)
+		if applyEffects then
+			applyEffects()
+		end
 	end)
-	if not ok then
-		pcall(ChangeHistoryService.FinishRecording, ChangeHistoryService, recording, Enum.FinishRecordingOperation.Cancel)
-		error(message, 0)
-	end
 	note("Saved " .. seq.Name .. " on " .. rig.Name)
 	return { saved = seq:GetFullName(), keyframes = #seq:GetKeyframes() }
 end
 
 -- One pending draft per rig, kept out of the place until explicitly saved.
 local drafts = setmetatable({}, { __mode = "k" })
-local function finishSequence(rig, seq, args, check, audit)
+local function discardDraft(draft)
+	draft.seq:Destroy()
+	for _, binding in draft.vfx and draft.vfx.plan or {} do
+		if binding.attachment and not binding.attachment.Parent then
+			binding.attachment:Destroy()
+		end
+	end
+end
+
+local function finishSequence(rig, seq, args, check, audit, vfx)
 	if not args.draft then
 		local result = saveSequence(rig, seq, args, check)
 		result.audit = audit
@@ -369,9 +397,9 @@ local function finishSequence(rig, seq, args, check, audit)
 	check()
 	local previous = drafts[rig]
 	local id = HttpService:GenerateGUID(false)
-	drafts[rig] = { id = id, seq = seq, audit = audit, requireClean = args.require_clean }
+	drafts[rig] = { id = id, seq = seq, audit = audit, requireClean = args.require_clean, vfx = vfx }
 	if previous then
-		previous.seq:Destroy()
+		discardDraft(previous)
 	end
 	return { draft_id = id, name = seq.Name, rig_id = rigId(rig), keyframes = #seq:GetKeyframes(), audit = audit }
 end
@@ -622,6 +650,36 @@ local function packAnimations(id, check)
 end
 
 local handlers = {}
+local previewing = {}
+
+function handlers.list_vfx(args)
+	local rig = (args.rig_id or args.rig) and findRig(args.rig_id or args.rig)
+	return Vfx.list(rig, args.root, isRig, rigId)
+end
+
+function handlers.add_vfx_cues(args, check)
+	local rig = findRig(args.rig_id or args.rig)
+	local seq = getSequence(rig, args.name)
+	local plan, summaries = Vfx.plan(rig, seq, args, isRig)
+	if #plan == 0 then
+		return { cues = summaries, tip = "No effects were added. Check the cue warnings." }
+	end
+	local replace = args.replace ~= false
+	local result
+	if args.draft then
+		local copy = assert(seq:Clone(), "This clip cannot be copied.")
+		Vfx.applyMarkers(copy, plan, replace)
+		result = finishSequence(rig, copy, args, check, nil, { source = seq, plan = plan, replace = replace })
+		note("Drafted effects for " .. seq.Name .. " on " .. rig.Name)
+	else
+		check()
+		if previewing[rig] then previewing[rig]() end
+		Vfx.validatePlan(rig, seq, plan, replace, isRig)
+		result = commitVfx(rig, seq, plan, replace)
+	end
+	result.cues = summaries
+	return result
+end
 
 function handlers.list_rigs()
 	local rigs = {}
@@ -682,11 +740,12 @@ function handlers.get_animation(args)
 	table.sort(keyframes, function(a, b)
 		return a.time < b.time
 	end)
+	local cues = Vfx.markers(seq)
 	local skipped = {}
 	for name in ignored do
 		table.insert(skipped, name)
 	end
-	return { rig_id = rigId(rig), loop = seq.Loop, priority = seq.Priority.Name, keyframes = keyframes, ignored = #skipped > 0 and skipped or nil }
+	return { rig_id = rigId(rig), loop = seq.Loop, priority = seq.Priority.Name, keyframes = keyframes, vfx_cues = #cues > 0 and cues or nil, ignored = #skipped > 0 and skipped or nil }
 end
 
 function handlers.save_animation(args, check)
@@ -728,20 +787,39 @@ function handlers.save_animation_draft(args, check)
 	local rig = findRig(args.rig)
 	local draft = getDraft(rig, args.draft_id)
 	assert(not draft.requireClean or draft.audit.ok, "This draft must pass the R6 audit before saving. Review its audit notes and rebuild.")
-	local seq = draft.seq:Clone()
-	seq.Name = args.name or seq.Name
-	local result = saveSequence(rig, seq, args, check)
+	local vfx = draft.vfx
+	local result
+	if vfx then
+		check()
+		if previewing[rig] then previewing[rig]() end
+		assert(getSequence(rig, vfx.source.Name) == vfx.source, "The saved clip was replaced. Build the cues again.")
+		Vfx.validatePlan(rig, vfx.source, vfx.plan, vfx.replace, isRig)
+		if not args.name or args.name == vfx.source.Name then
+			result = commitVfx(rig, vfx.source, vfx.plan, vfx.replace)
+		else
+			local seq = assert(vfx.source:Clone(), "This clip cannot be copied.")
+			seq.Name = args.name
+			Vfx.applyMarkers(seq, vfx.plan, vfx.replace)
+			result = saveSequence(rig, seq, args, check, false, function()
+				Vfx.applyAttachments(rig, vfx.plan, isRig)
+			end)
+		end
+	else
+		local seq = draft.seq:Clone()
+		seq.Name = args.name or seq.Name
+		result = saveSequence(rig, seq, args, check)
+	end
 	result.audit = draft.audit
 	drafts[rig] = nil
-	draft.seq:Destroy()
+	discardDraft(draft)
 	return result
 end
 
-local previewing = {}
 function handlers.preview_animation(args, check)
 	local rig = findRig(args.rig)
 	assert((args.name ~= nil) ~= (args.draft_id ~= nil), "Provide either name or draft_id")
-	local seq = args.draft_id and getDraft(rig, args.draft_id).seq or getSequence(rig, args.name)
+	local draft = args.draft_id and getDraft(rig, args.draft_id)
+	local seq = draft and draft.seq or getSequence(rig, args.name)
 	check()
 	if previewing[rig] then
 		previewing[rig]()
@@ -753,12 +831,13 @@ function handlers.preview_animation(args, check)
 	for _, m in select(2, rigJoints(rig)) do
 		transforms[m.inst] = m.inst.Transform
 	end
-	local conn, track
+	local conn, track, player, previewError
 	local function stop()
 		if conn then
 			conn:Disconnect()
 		end
 		previewing[rig] = nil
+		if player then player.stop() end
 		if track then
 			track:Stop(0)
 			track:Destroy()
@@ -774,7 +853,9 @@ function handlers.preview_animation(args, check)
 		anim:Destroy()
 	end
 	previewing[rig] = stop
-	local hold = args.at -- freeze on one moment instead of playing
+	local seconds, hold = args.seconds or 6, args.at
+	local left, previous = seconds, 0
+	local markers = args.vfx ~= false and Vfx.markers(seq) or {}
 	local ok, message = pcall(function()
 		track = animator:LoadAnimation(anim)
 		track.Looped = true
@@ -786,34 +867,78 @@ function handlers.preview_animation(args, check)
 			end
 			assert(previewing[rig] == stop, "Preview stopped")
 			track:AdjustSpeed(0)
-			track.TimePosition = math.clamp(hold, 0, track.Length)
-			animator:StepAnimations(0)
+			hold = math.clamp(hold, 0, track.Length)
 		end
+		if #markers > 0 then player = Vfx.preview(rig, draft and draft.vfx, markers, hold, seconds, isRig) end
+		if hold then
+			track.TimePosition = player and player.poseTime(0) or hold
+			animator:StepAnimations(0)
+			if player then player.step(0) end
+		elseif player and markers[1].time == 0 then
+			animator:StepAnimations(0)
+			for _, marker in markers do
+				if marker.time ~= 0 then break end
+				player.queue(marker.label)
+			end
+			player.step(0)
+		end
+
+		conn = RunService.Heartbeat:Connect(function(dt)
+			if not rig.Parent then return stop() end
+			local stepped, err = pcall(function()
+				local holding = hold and player and not player.ready()
+				local step = math.min(dt, left)
+				if holding then
+					track.TimePosition = player.poseTime(step)
+				end
+				animator:StepAnimations(hold and 0 or step)
+				if player then
+					player.step(step)
+					if not hold then
+						local current = track.TimePosition
+						local fullLoop = track.Length > 0 and step >= track.Length
+						for _, marker in markers do
+							if Vfx.crossed(previous, current, marker.time, fullLoop) then
+								player.queue(marker.label)
+							end
+						end
+						player.step(0)
+						previous = current
+					end
+				end
+				if not holding then left -= dt end
+			end)
+			if not stepped then
+				previewError = tostring(err)
+				stop()
+				note("Preview stopped: " .. previewError, true)
+			elseif left <= 0 then
+				stop()
+			end
+		end)
+		game:GetService("Selection"):Set({ rig })
+		note("Previewing " .. seq.Name)
+		-- Return after the effects actually fire. The viewport keeps playing until its timer runs out.
+		local waited = 0
+		while player and not player.ready() and previewing[rig] == stop do
+			waited += task.wait()
+			if waited >= 1 then
+				check()
+				waited = 0
+			end
+		end
+		if previewError then error(previewError, 0) end
 	end)
 	if not ok then
-		if previewing[rig] == stop then
-			stop()
-		end
+		if previewing[rig] == stop then stop() end
 		error(message, 0)
 	end
-	local left = args.seconds or 6
-	conn = RunService.Heartbeat:Connect(function(dt)
-		left -= dt
-		if left <= 0 or not rig.Parent then
-			return stop()
-		end
-		local stepped, err = pcall(animator.StepAnimations, animator, hold and 0 or dt)
-		if not stepped then
-			stop()
-			note("Preview stopped: " .. tostring(err), true)
-		end
-	end)
-	game:GetService("Selection"):Set({ rig })
-	note("Previewing " .. seq.Name)
 	return {
 		playing = seq.Name,
-		seconds = args.seconds or 6,
-		at = hold and track.TimePosition or nil,
+		seconds = seconds,
+		at = hold,
+		vfx_fired = player and player.fired or {},
+		vfx_missing = player and #player.missing > 0 and player.missing or nil,
 		tip = "Look at the rig in the Studio viewport.",
 	}
 end
@@ -908,7 +1033,10 @@ end
 
 function handlers.study_animation(args)
 	local seq = getSequence(findRig(args.rig), args.name)
-	return R6.study(seq, { keys = args.frames, fit = args.fit, tip = args.tip, rootLegs = args.root_legs })
+	local result = R6.study(seq, { keys = args.frames, fit = args.fit, tip = args.tip, rootLegs = args.root_legs })
+	local cues = Vfx.markers(seq)
+	result.vfx_cues = #cues > 0 and cues or nil
+	return result
 end
 
 function handlers.smooth_r6_animation(args, check)
@@ -958,7 +1086,7 @@ plugin.Unloading:Connect(function()
 		stop()
 	end
 	for _, draft in drafts do
-		draft.seq:Destroy()
+		discardDraft(draft)
 	end
 end)
 

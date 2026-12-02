@@ -1,4 +1,4 @@
-// Builds the Studio plugin model (.rbxmx): the Script, with the R6 kit's ModuleScripts in a Folder under it.
+// Builds the Studio plugin model (.rbxmx) with its VFX and R6 modules.
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -13,5 +13,7 @@ export function pluginModel() {
   const modules = fs.readdirSync(path.join(here, 'R6')).filter(f => f.endsWith('.luau')).sort()
     .map(f => item('ModuleScript', f.slice(0, -5), fs.readFileSync(path.join(here, 'R6', f), 'utf8'))).join('')
   const main = fs.readFileSync(path.join(here, 'EclipseAnimatorMCP.server.luau'), 'utf8')
-  return '<roblox version="4">' + item('Script', 'EclipseAnimatorMCP', main, item('Folder', 'R6', null, modules)) + '</roblox>'
+  const vfx = fs.readFileSync(path.join(here, 'Vfx.luau'), 'utf8')
+  return '<roblox version="4">' + item('Script', 'EclipseAnimatorMCP', main,
+    item('Folder', 'R6', null, modules) + item('ModuleScript', 'Vfx', vfx)) + '</roblox>'
 }

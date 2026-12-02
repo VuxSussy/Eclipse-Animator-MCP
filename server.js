@@ -39,6 +39,7 @@ const animation = {
   })).min(1),
 }
 const rig = z.string().describe('Rig ID or full name from list_rigs (e.g. "Workspace.Rig"). A short name must be unique.')
+const rigId = z.string().min(1).optional().describe('Rig ID from list_rigs. Takes priority over rig.')
 const reduction = {
   rotation_error: z.number().min(0.1).max(15).optional().describe('Rotation tolerance in degrees. Default 2.'),
   position_error: z.number().min(0.001).max(0.5).optional().describe('Translation tolerance in studs. Default 0.025.'),
@@ -92,6 +93,8 @@ const server = new McpServer({ name: 'eclipse-animator', title: 'Eclipse Animato
 - Pose rot is in degrees around the joint's own axes, which differ between rigs: read an existing animation with get_animation to learn them, and check with preview_animation.
 - Bone rigs (list_rigs shows bones, e.g. a phoenix or dragon): key bones by name like parts. A bone's rot and pos are in its own axes, often nothing like the world's: read an existing animation with get_animation first, and preview before building a whole clip.
 - For camera framing, FOV, moving shots, or cutscenes, start with camera_guide. Use it alongside rig tools when timing a shot to an existing clip. Camera tracks are edited in Eclipse Animator.
+- For effects, start with vfx_guide. Use list_vfx to find effects, add_vfx_cues to time them to a clip, and preview_animation to see them.
+- For fight scenes or dramatic action cinematics, start with cinematic_guide.
 - R6 rigs (list_rigs shows r6: true): use the R6 kit. Read r6_guide (overview, then posing) once per task. Reference first: study_animation on a similar existing animation before posing. Author with save_r6_animation (named angles + short slides, smooth weighted timing) and fix its audit notes until clean. Ready combat/movement clips: import_r6_kit. An R6 animation that looks stiff or floaty: smooth_r6_animation.`,
 })
 
@@ -107,10 +110,39 @@ server.registerTool('list_rigs', {
   description: 'List animatable rigs in Workspace: their animatable parts, their bones (skinned creatures: wings, tails, spines; parents first) and their animations (AnimSaves, which Eclipse Animator lists and opens, plus any kept directly in the model).',
   inputSchema: { studio },
 }, text('list_rigs'))
+server.registerTool('list_vfx', {
+  title: 'Find effects',
+  annotations: { readOnlyHint: true, openWorldHint: false },
+  description: 'Find effects in the open place. Returns their paths, emitter settings, and where they sit on a rig.',
+  inputSchema: { studio, rig: rig.optional(), rig_id: rigId, root: z.string().min(1).optional().describe('Scan only this instance path.') },
+}, text('list_vfx'))
+server.registerTool('add_vfx_cues', {
+  title: 'Add effects to an animation',
+  annotations: { destructiveHint: true, idempotentHint: false, openWorldHint: false },
+  description: 'Attach effects to a rig and time them to a saved clip. Use draft:true to preview before saving.',
+  inputSchema: z.object({
+    studio, rig: rig.optional(), rig_id: rigId, name: z.string().min(1), draft,
+    replace: z.boolean().optional().describe('Replace cues with the same label. Default true.'),
+    cues: z.array(z.object({
+      effect: z.string().min(1).describe('Source path from list_vfx.'),
+      part: z.string().min(1).describe('Part or bone name, or its full path.'),
+      time: z.number().min(0).optional().describe('Seconds into the clip.'),
+      marker: z.string().min(1).optional().describe('Use every time this marker or named keyframe appears.'),
+      offset: z.object({
+        pos: z.array(z.number()).length(3).optional().describe('XYZ position in studs on the part or bone.'),
+        rot: z.array(z.number()).length(3).optional().describe('XYZ rotation in degrees.'),
+      }).optional(),
+      emit_count: z.number().int().min(0).optional().describe('Particles per burst.'),
+      emit_delay: z.number().min(0).optional().describe('Seconds to wait after the cue.'),
+      emit_duration: z.number().min(0).optional().describe('Seconds to keep the effect on.'),
+      label: z.string().trim().min(1).max(100).optional().describe('Cue name. Defaults to the effect name.'),
+    }).refine(cue => (cue.time === undefined) !== (cue.marker === undefined), 'Give each cue either time or marker.')).min(1).max(100),
+  }).refine(args => Boolean(args.rig || args.rig_id), 'Provide rig or rig_id.'),
+}, text('add_vfx_cues'))
 server.registerTool('get_animation', {
   title: 'Read animation',
   annotations: { readOnlyHint: true, openWorldHint: false },
-  description: 'Read a saved animation as JSON keyframes (same shape save_animation takes, so it can be edited and saved back). Poses no joint drives (e.g. an imported armature root) are left out and named in ignored.',
+  description: 'Read a saved animation as JSON keyframes, including VFX cue labels and times. Poses no joint drives (e.g. an imported armature root) are left out and named in ignored.',
   inputSchema: { studio, rig, name: z.string() },
 }, text('get_animation'))
 server.registerTool('save_animation', {
@@ -135,19 +167,20 @@ const draftId = z.string().min(1).describe('Draft ID returned by a builder with 
 server.registerTool('save_animation_draft', {
   title: 'Save animation draft',
   annotations: { destructiveHint: true, idempotentHint: false, openWorldHint: false },
-  description: 'Save a draft to AnimSaves. Optionally choose a different name.',
+  description: 'Save a draft. An effects draft updates its original clip. Give a different name to save a copy.',
   inputSchema: { studio, rig, draft_id: draftId, name: z.string().min(1).optional(), overwrite },
 }, text('save_animation_draft'))
 server.registerTool('preview_animation', {
   title: 'Preview animation',
   annotations: { destructiveHint: false, idempotentHint: false, openWorldHint: false },
-  description: 'Play a saved clip or draft in the Studio viewport, then restore the rig pose.',
+  description: 'Play a saved clip or draft with its effects in the Studio viewport, then restore the rig pose.',
   inputSchema: z.object({
     studio, rig, name: z.string().min(1).optional(), draft_id: draftId.optional(),
     seconds: z.number().min(1).max(60).optional().describe('Seconds to play or hold. Default 6.'),
     at: z.number().min(0).optional().describe('Hold the pose at this time in seconds.'),
+    vfx: z.boolean().optional().describe('Show effects. Default true.'),
   }).refine(args => Boolean(args.name) !== Boolean(args.draft_id), 'Provide either name or draft_id.'),
-}, text('preview_animation'))
+}, text('preview_animation', 75))
 server.registerTool('enhance_animation', {
   title: 'Enhance animation',
   annotations: { destructiveHint: true, idempotentHint: true, openWorldHint: false },
@@ -315,6 +348,48 @@ for (const topic of cameraTopics) {
     async uri => ({ contents: [{ uri: uri.href, text: cameraText(topic) }] }))
 }
 
+const vfxTopics = ['overview', 'eclipse-workflow', 'timing', 'runtime']
+function vfxText(topic) {
+  try {
+    return fs.readFileSync(path.join(here, 'vfx-guide',
+      topic === 'overview' ? 'SKILL.md' : path.join('references', topic + '.md')), 'utf8')
+  } catch (error) {
+    if (error.code === 'ENOENT') throw new Error('This VFX guide page is missing. Update Eclipse Animator MCP to get the guide.')
+    throw error
+  }
+}
+server.registerTool('vfx_guide', {
+  title: 'Eclipse VFX guide',
+  description: 'Find, attach, time, and preview effects in Eclipse Animator, or play them in a Roblox game.',
+  annotations: { readOnlyHint: true, openWorldHint: false },
+  inputSchema: { topic: z.enum(vfxTopics).optional().describe('Default overview. Other topics: eclipse-workflow, timing, runtime.') },
+}, async ({ topic = 'overview' }) => ({ content: [{ type: 'text', text: vfxText(topic) }] }))
+for (const topic of vfxTopics) {
+  server.registerResource(`vfx-guide-${topic}`, `vfx-guide://${topic}`, { title: `Eclipse VFX: ${topic}`, mimeType: 'text/markdown' },
+    async uri => ({ contents: [{ uri: uri.href, text: vfxText(topic) }] }))
+}
+
+const cinematicTopics = ['overview', 'breakdown', 'beats', 'impact', 'two-rigs']
+function cinematicText(topic) {
+  try {
+    return fs.readFileSync(path.join(here, 'cinematic-guide',
+      topic === 'overview' ? 'SKILL.md' : path.join('references', topic + '.md')), 'utf8')
+  } catch (error) {
+    if (error.code === 'ENOENT') throw new Error('This fight cinematic guide page is missing. Update Eclipse Animator MCP to get the guide.')
+    throw error
+  }
+}
+server.registerTool('cinematic_guide', {
+  title: 'Fight cinematic guide',
+  description: 'Plan a Roblox fight scene, time the hits on both rigs, and finish the cuts and impact frames in Eclipse Animator.',
+  annotations: { readOnlyHint: true, openWorldHint: false },
+  inputSchema: { topic: z.enum(cinematicTopics).optional().describe('Default overview. Other topics: breakdown, beats, impact, two-rigs.') },
+}, async ({ topic = 'overview' }) => ({ content: [{ type: 'text', text: cinematicText(topic) }] }))
+for (const topic of cinematicTopics) {
+  server.registerResource(`cinematic-guide-${topic}`, `cinematic-guide://${topic}`, { title: `Fight cinematic: ${topic}`, mimeType: 'text/markdown' },
+    async uri => ({ contents: [{ uri: uri.href, text: cinematicText(topic) }] }))
+}
+
 const prompt = (name, title, description, argsSchema, body) =>
   server.registerPrompt(name, { title, description, argsSchema }, args => ({ messages: [{ role: 'user', content: { type: 'text', text: body(args) } }] }))
 prompt('animate', 'Make an animation', 'Describe a move in your own words and get it on your rig.', { idea: z.string() },
@@ -327,5 +402,13 @@ prompt('from_pack', 'Use an animation pack', 'Put a Roblox animation pack (Ninja
   ({ pack }) => `Using the eclipse-animator tools, import the "${pack}" animation pack onto my rig with import_animation_pack, preview one of the animations, and list what was added. Reply in my language, simply.`)
 prompt('plan_camera', 'Plan an Eclipse camera shot', 'Turn a scene idea or a rig animation into a timed camera shot and preview plan.', { scene: z.string() },
   ({ scene }) => `Plan an Eclipse Animator camera shot for this scene: ${scene}. Start with camera_guide, then read the relevant topics. If I reference a saved clip, use its marker times where available. Give me shot beats and an Eclipse preview checklist. Include Roblox runtime steps if requested. Reply in my language.`)
+
+prompt('plan_vfx', 'Add VFX to an animation', 'Describe the effects you want and see them on your rig.', { idea: z.string() },
+  ({ idea }) => `Add these effects to my animation: ${idea}. Start with vfx_guide, find the effects with list_vfx, time them with add_vfx_cues in a draft, and show me with preview_animation. Reply in my language, simply.`)
+
+prompt('plan_fight_scene', 'Make a fight cinematic', 'Describe a short fight between two characters and share a reference if you have one.', {
+  idea: z.string(),
+  reference: z.string().optional().describe('Video path or link.'),
+}, ({ idea, reference }) => `Start with cinematic_guide. Make this fight scene: ${idea}.${reference ? ` Break down this reference video first: ${reference}.` : ''} Write a beat sheet in seconds. Build one clip per rig with save_r6_animation or save_animation. Use list_vfx and add_vfx_cues at the contact markers, then preview both rigs at the same contact time with preview_animation. Give me an Eclipse checklist for the camera, cuts, and impact frames. Reply in my language, simply.`)
 
 await server.connect(new StdioServerTransport())

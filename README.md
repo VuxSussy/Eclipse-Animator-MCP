@@ -78,12 +78,28 @@ An Eclipse camera rig is a small Motor6D rig (`CamPart`, `CamTarget`, `FovPart`â
 | `import_animation_pack` | Put a Roblox animation pack (Ninja, Robot, Stylishâ€¦ or any bundle/animation ID/link) on a rig. R15 packs are adapted to R6 and custom rigs automatically |
 | `video_to_animation` | Turn a video of a person into an animation on the rig (MediaPipe body tracking) |
 | `camera_guide` | Eclipse camera preview, framing and FOV, shot timing, and Roblox runtime handoff |
+| `vfx_guide` | Find, time, preview and play effects in a Roblox game |
+| `cinematic_guide` | Plan a fight, line up hits on two rigs, and time cuts and effects |
+| `list_vfx` | Find effects in the place and see their paths, settings and rig parts |
+| `add_vfx_cues` | Attach effects to a rig and time them to a saved clip or draft |
 
 ### Camera skills
 
 Use the **Plan an Eclipse camera shot** MCP prompt or call `camera_guide` with `overview`, `eclipse-workflow`, `shot-design`, or `runtime`. Each topic is also available as a `camera-guide://` resource. The [camera skill](camera-guide/SKILL.md) links the editor, shot design and runtime references.
 
 Edit camera tracks in Eclipse Animator. Use MCP rig previews and saved markers to identify the frames you want to compose around.
+
+### VFX
+
+Use the **Add VFX to an animation** prompt or start with `vfx_guide`. Find an effect with `list_vfx`, then give `add_vfx_cues` its path, a rig part or bone, and a time or marker name. It adds `VFX` markers to the clip and lets you undo the edit in Studio. Use a different label when two effects on the same rig need their own attachments or settings.
+
+Use `draft:true` to try the change before saving. `preview_animation` plays particles, beams and trails. Use `at` to hold a pose and see recent particles frozen with it. In your game, keep the cue attachments on the character and play the uploaded clip with the [VFX example](examples/VfxCues.client.luau).
+
+### Fight cinematics
+
+Use the **Make a fight cinematic** prompt or start with `cinematic_guide`. Share a fight idea and a video reference if you have one. The MCP can plan the beats, build one clip for each character, and preview each rig and its effects at the hit. Use the beat sheet to line up both clips and add camera cuts, impact frames, and color in Eclipse.
+
+The [fight cinematic skill](cinematic-guide/SKILL.md) links to the breakdown, beats, impact, and two-rig guides. Each topic is also available as a `cinematic-guide://` resource.
 
 ### R6 animation kit
 

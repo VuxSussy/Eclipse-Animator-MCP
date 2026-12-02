@@ -1,0 +1,11 @@
+# Make two rigs meet
+
+Give each character its own clip on the same timeline. Pick the contact time first and add a marker such as `Hit` to both clips at that time. Start the attacker's contact pose and the defender's struck pose on that frame. A small guard raise or flinch can start a few frames earlier to show the defender sees the move coming.
+
+1. **Place both rigs before posing.** Set their facing and check their root-to-root distance at contact. On standard R6, an arm is about 2 studs long from shoulder to hand. Add any weapon reach as a rough estimate, then check the actual hand or weapon tip against the defender's hit point. Torso turn, shoulder position, and grip all change the reach.
+2. **Build on one clock.** Find the rigs with `list_rigs` and keep the same Studio window for both. For R6, use [R6 combat](../../r6-guide/references/combat.md) and [Weight and feel](../../r6-guide/references/weight-and-feel.md), or the matching `r6_guide` topics. Use `study_animation` to measure the closest reference clips and `save_r6_animation` to build the two clips. R6 keys use 60 fps, so 2.80 s is frame 168 there. For another rig use `save_animation` with times in seconds.
+3. **Block the knockback.** Plan the defender's root position at contact, the end of the push, and the landing or plant. Move the whole rig along that path in Eclipse or in the cutscene player. Keep the R6 pose clip for the body reaction and let the scene carry the root travel. Start the travel after any contact freeze.
+4. **Attach the cue to the right point.** Put sparks or a trail on the attacker's striking part, or put a burst on the defender at the hit point. Use `list_vfx` and `add_vfx_cues` with that rig's marker. See [VFX timing](../../vfx-guide/references/timing.md) or `vfx_guide` topic `timing`.
+5. **Check the same instant on both rigs.** Call `preview_animation` once per rig with `at` set to the shared contact time. If the root travels, place each rig at its planned contact position for this check. Compare from the side and from the shot angle. Check where the limb or weapon ends, what it touches, and whether nearby poses clip through the other fighter.
+
+MCP works with one rig per clip. Line up the two clips in Eclipse to scrub the contact and see the full exchange at speed. Edit camera tracks and screen treatments in Eclipse.
