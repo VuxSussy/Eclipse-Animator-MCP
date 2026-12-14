@@ -1,30 +1,33 @@
 ---
 name: eclipse-fight-cinematic
-description: Make a Roblox fight scene, fight cinematic, cutscene battle, action short, or dramatic (kịch tính) animation. Use for anime-style fights, recreating the feel of a reference fight video, impact frames, and hit-stop.
+description: Make a Roblox cinematic that the user watches live in Roblox Studio — a fight scene, a sports moment (a shot on goal, a save, a dunk), action between characters and props, a dramatic (kịch tính) beat, or a story/dialogue cutscene. Builds one clip per rig, then one scene with rig travel, props, camera shots and screen cues, played in the Studio viewport. Also covers recreating the feel of a reference video, impact frames and hit-stop.
 ---
 
-# Fight cinematics in Eclipse Animator
+# Cinematics in Eclipse Animator
 
-Start with one 5–8 second exchange between two original characters. Cutting rhythm matters more than how much the characters move. A quiet look or a wide pause makes the next fast burst feel faster. Give each beat one clear impact the viewer can see.
+The deliverable is a **scene the user watches in the Studio viewport**: every rig on one clock, rigs that travel, props that fly, camera shots with cuts, screen cues and VFX. The user can replay it from the Eclipse Animator MCP plugin widget without you. Do not render a video unless the user asks for one ([Render a video](references/render.md)).
 
-Do the planning, clip work, and Studio previews for the user. Describe what you made and give them a short Eclipse checklist in their language. Borrow timing and framing from references and invent the characters and moves.
+Start with one 5–8 second moment between two original characters, or a character and a prop. Cutting rhythm matters more than how much the characters move. A quiet look or a wide pause makes the next fast burst feel faster. Give each beat one clear contact the viewer can see: a fist on a guard, a foot on a ball, a hand on a door.
+
+For a story or dialogue cutscene, use [Story and dialogue scenes](references/story.md) or call `cinematic_guide` with topic `story`. Borrow timing and framing from references; invent the characters and moves.
 
 ## Make the scene
 
-1. **Break down the reference, if there is one.** Mark the cuts, contact frames, and pauses. Pick the techniques that suit the new scene. [Breakdown](references/breakdown.md) · `cinematic_guide` topic `breakdown`
-2. **Write a beat sheet in seconds.** Give each beat an action for both characters, a shot, and any effects. Pick a shared time for each contact. Convert seconds to frames using the project's FPS and starting frame. [Beats](references/beats.md) · topic `beats`
-3. **Build one clip per rig.** Use `list_rigs` to find both characters. For R6, read `r6_guide`, study a similar move with `study_animation`, and build with `save_r6_animation`. Use `import_r6_kit` for combat reference clips. For other rigs use `save_animation`. Put a marker at the same contact time in each clip. [Two rigs](references/two-rigs.md) · topic `two-rigs`
-4. **Time the VFX.** Save the body clips first. Use `list_vfx` to find effects and `add_vfx_cues` to put them on the saved clips' contact markers. Try cue edits in a draft. See [VFX timing](../vfx-guide/references/timing.md) or `vfx_guide` topic `timing`.
-5. **Check contact in Studio.** Call `preview_animation` once per rig with the same `at` in seconds. Check where the strike and reaction meet, then play each clip at speed. Save the chosen drafts with `save_animation_draft`.
-6. **Finish the shots in Eclipse.** The user lines up both clips in Eclipse and adds the camera, cuts, impact frames, and color grade by hand. Give them the beat sheet with the times to use. Follow [Camera workflow](../camera-guide/references/eclipse-workflow.md), [Shot design](../camera-guide/references/shot-design.md), and [Impact](references/impact.md). In MCP use `camera_guide` and `cinematic_guide` topic `impact`.
-7. **Check the output.** For a video, watch the recording at normal speed. For a Roblox cutscene, test a short Eclipse Module Exporter package in its player. If the game plays the clips itself, use a shared timeline for both rigs and the camera. Follow the [camera runtime](../camera-guide/references/runtime.md) and [VFX runtime](../vfx-guide/references/runtime.md) guides.
-
-MCP builds and previews one rig per clip and can time effects to its markers. Check the two clips together, along with the camera and screen treatments, in Eclipse.
+1. **Break down the reference, if there is one.** Mark the cuts, contact frames and pauses. [Breakdown](references/breakdown.md) · topic `breakdown`
+2. **Write a beat sheet in seconds.** One row per beat: each rig's action, where each rig and prop is, the shot and any cue. Pick one shared scene time for every contact. [Beats](references/beats.md) · topic `beats`
+3. **Set the stage.** `list_rigs` finds the cast. If the place lacks a rig, prop or set piece the user asked for, build a simple one. Place rigs by their HumanoidRootPart, not the model pivot (see [Scene](references/scene.md)). Leave existing objects such as the SpawnLocation alone; move your set beside them.
+4. **Build one clip per rig, in place.** Clips hold the body only; travel goes in the scene. For R6 read `r6_guide`, study a similar move, build with `save_r6_animation` and put the shared contact marker (`Hit`, `Kick`, `Save`) in every clip at the same time. Keep `weight` at `"none"` for scene clips: other weights stretch the timing and move the markers. [Two rigs](references/two-rigs.md) · topic `two-rigs`
+5. **Time the VFX** on the saved clips' markers with `list_vfx` and `add_vfx_cues`. See `vfx_guide` topic `timing`.
+6. **Write the scene and save it** with `save_scene`: cast (rig + clip + path), props (path), camera keys, time rates for slow motion, screen events. Fix every error and read the warnings — a marker mismatch means the contacts do not meet. [Scene](references/scene.md) · topic `scene`
+7. **Check contacts, then show the user.** `preview_scene` with `at` set to each contact time holds the whole scene on that frame: check the limb or prop meets its target from the shot's camera. Then `preview_scene` without `at` to play it at speed, and tell the user to watch the viewport. Ask what to change; edit and `save_scene` with `overwrite: true`.
+8. **Hand off.** Tell the user the scene name and that the plugin widget's Scenes row replays it. For polish in Eclipse (hand-tuned camera tracks, impact frame art), give the beat sheet with times. For a game, see camera guide topic `runtime` and [Impact](references/impact.md). A video only on request: [Render](references/render.md).
 
 ## Checklist
 
-- [ ] Both rigs have the same contact time and the strike meets the target.
-- [ ] The defender reacts on contact and both poses hold through any hit-stop.
-- [ ] One main effect draws the eye to the hit and fades in time for the next beat.
-- [ ] Cuts keep the action readable and the scene has room to breathe.
-- [ ] The Eclipse preview and the intended recording or game playback have been checked.
+- [ ] Every contact happens at one scene time on all rigs and props, and the limb or prop visibly meets its target.
+- [ ] Hit-stop holds on every rig in the contact; travel resumes after it, not during it.
+- [ ] One main accent per contact (flash, grade, shake or VFX), and at most two flashes or impacts in any second.
+- [ ] Each shot frames the action it is for; no heads cut off, nothing blocking the subject, the 180° line kept or crossed on purpose.
+- [ ] The scene played in the viewport at normal speed with no sliding feet, sinking rigs, popping or stray objects in frame.
+
+Score each item **0** if it fails, **1** if it needs work, or **2** if it reads cleanly. Fix anything below 2 before handing off.

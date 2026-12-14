@@ -9,12 +9,15 @@ local KeyframeSequenceProvider = game:GetService("KeyframeSequenceProvider")
 local R6 = require(script:WaitForChild("R6"):WaitForChild("R6Bridge")) -- the R6 animation kit
 local KeyframeReduction = require(script.R6.KeyframeReduction)
 local Vfx = require(script.Vfx)
+local Scene = require(script.Scene)
+local ScenePlayer = require(script.ScenePlayer)
 
 if RunService:IsRunning() then
 	return
 end
 
 local URL = "http://127.0.0.1:" .. (plugin:GetSetting("EclipseMCPPort") or 44755)
+local PROTOCOL = 2
 local sessionId = HttpService:GenerateGUID(false)
 local sessionQuery = "?session=" .. sessionId
 local placeName = game.PlaceId == 0 and "Unsaved place" or game.Name
@@ -50,6 +53,12 @@ local function label(parent, text, size, options)
 	})
 end
 
+local function connectSignal(instance, event, callback)
+	-- The offline plugin fixtures have no Roblox instance signals.
+	local ok, signal = pcall(function() return instance[event] end)
+	if ok and signal then return signal:Connect(callback) end
+end
+
 local body = gui("Frame", widget, { Size = UDim2.fromScale(1, 1), BorderSizePixel = 0 })
 local statusCard = gui("Frame", body, {
 	Position = UDim2.fromOffset(12, 12), Size = UDim2.new(1, -24, 0, 99), BorderSizePixel = 0, ClipsDescendants = true,
@@ -73,12 +82,29 @@ local placeLabel = label(statusCard, "", 13, {
 local sessionLabel = label(statusCard, "", 12, {
 	position = UDim2.fromOffset(14, 77), size = UDim2.new(1, -26, 0, 16),
 })
+local scenesRow = gui("Frame", body, {
+	Position = UDim2.fromOffset(12, 120), Size = UDim2.new(1, -24, 0, 24), BackgroundTransparency = 1,
+})
+local scenesLabel = label(scenesRow, "Scenes", 13, { bold = true, size = UDim2.fromOffset(49, 24) })
+local sceneNameLabel = label(scenesRow, "No saved scenes", 13, {
+	position = UDim2.fromOffset(49, 0), size = UDim2.new(1, -183, 1, 0),
+})
+local sceneButtons = {}
+for _, item in { { "<", 132, 22 }, { ">", 106, 22 }, { "Play", 80, 38 }, { "Stop", 38, 38 } } do
+	local caption, offset, width = table.unpack(item)
+	local control = gui("TextButton", scenesRow, {
+		Text = caption, TextSize = 13, FontFace = Font.fromName("BuilderSans"),
+		Position = UDim2.new(1, -offset, 0, 0), Size = UDim2.fromOffset(width, 24), BorderSizePixel = 0,
+	})
+	gui("UICorner", control, { CornerRadius = UDim.new(0, 5) })
+	sceneButtons[caption] = control
+end
 local heading = label(body, "Recent activity", 14, {
-	bold = true, position = UDim2.fromOffset(14, 124), size = UDim2.new(1, -28, 0, 20),
+	bold = true, position = UDim2.fromOffset(14, 152), size = UDim2.new(1, -28, 0, 20),
 })
 local entries = gui("ScrollingFrame", body, {
-	BackgroundTransparency = 1, BorderSizePixel = 0, Position = UDim2.fromOffset(12, 151),
-	Size = UDim2.new(1, -24, 1, -163), CanvasSize = UDim2.fromOffset(0, 0),
+	BackgroundTransparency = 1, BorderSizePixel = 0, Position = UDim2.fromOffset(12, 179),
+	Size = UDim2.new(1, -24, 1, -191), CanvasSize = UDim2.fromOffset(0, 0),
 	AutomaticCanvasSize = Enum.AutomaticSize.Y, ScrollingDirection = Enum.ScrollingDirection.Y,
 	ScrollBarThickness = 4, VerticalScrollBarInset = Enum.ScrollBarInset.ScrollBar,
 })
@@ -132,8 +158,11 @@ local function applyTheme()
 	body.BackgroundColor3 = background
 	statusCard.BackgroundColor3 = surface
 	entries.ScrollBarImageColor3 = muted
-	for _, item in { stateLabel, placeLabel, heading } do
+	for _, item in { stateLabel, placeLabel, heading, scenesLabel, sceneNameLabel } do
 		item.TextColor3 = main
+	end
+	for _, control in sceneButtons do
+		control.TextColor3, control.BackgroundColor3 = main, surface
 	end
 	for _, item in { hintLabel, sessionLabel, empty } do
 		item.TextColor3 = muted
@@ -173,10 +202,25 @@ local function isRig(m)
 	return m:IsA("Model") and (m:FindFirstChildWhichIsA("Humanoid") or m:FindFirstChildWhichIsA("AnimationController")) ~= nil
 end
 
-local rigIds = setmetatable({}, { __mode = "k" })
+-- One pending draft per rig, kept out of the place until explicitly saved.
+local rigIds, drafts, rigConnections = {}, {}, {}
+local function discardDraft(draft)
+	draft.seq:Destroy()
+	for _, binding in draft.vfx and draft.vfx.plan or {} do
+		if binding.attachment and not binding.attachment.Parent then
+			binding.attachment:Destroy()
+		end
+	end
+end
+
 local function rigId(rig)
 	if not rigIds[rig] then
 		rigIds[rig] = "rig:" .. HttpService:GenerateGUID(false)
+		rigConnections[rig] = connectSignal(rig, "Destroying", function()
+			local draft = drafts[rig]
+			rigIds[rig], drafts[rig], rigConnections[rig] = nil, nil, nil
+			if draft then discardDraft(draft) end
+		end)
 	end
 	return rigIds[rig]
 end
@@ -377,17 +421,6 @@ local function saveSequence(rig, seq, args, check, batch, applyEffects)
 	return { saved = seq:GetFullName(), keyframes = #seq:GetKeyframes() }
 end
 
--- One pending draft per rig, kept out of the place until explicitly saved.
-local drafts = setmetatable({}, { __mode = "k" })
-local function discardDraft(draft)
-	draft.seq:Destroy()
-	for _, binding in draft.vfx and draft.vfx.plan or {} do
-		if binding.attachment and not binding.attachment.Parent then
-			binding.attachment:Destroy()
-		end
-	end
-end
-
 local function finishSequence(rig, seq, args, check, audit, vfx)
 	if not args.draft then
 		local result = saveSequence(rig, seq, args, check)
@@ -395,6 +428,7 @@ local function finishSequence(rig, seq, args, check, audit, vfx)
 		return result
 	end
 	check()
+	assert(rig:IsDescendantOf(workspace), "Rig was removed from Workspace")
 	local previous = drafts[rig]
 	local id = HttpService:GenerateGUID(false)
 	drafts[rig] = { id = id, seq = seq, audit = audit, requireClean = args.require_clean, vfx = vfx }
@@ -651,6 +685,183 @@ end
 
 local handlers = {}
 local previewing = {}
+local activeScene
+local sceneFolderName = "EclipseAnimatorScenes"
+local sceneDeps = {
+	findRig = findRig, getSequence = getSequence, getAnimator = getAnimator,
+	rigJoints = rigJoints, isRig = isRig, Vfx = Vfx, note = note,
+}
+
+local function sceneFolder()
+	local folder = game:GetService("ServerStorage"):FindFirstChild(sceneFolderName)
+	assert(not folder or folder:IsA("Folder"), sceneFolderName .. " must be a Folder")
+	return folder
+end
+
+local function sceneValues()
+	local values = {}
+	local folder = sceneFolder()
+	for _, item in folder and folder:GetChildren() or {} do
+		if item:IsA("StringValue") then table.insert(values, item) end
+	end
+	table.sort(values, function(a, b) return a.Name < b.Name end)
+	return values
+end
+
+local selectedScene
+local function selectScene(delta)
+	local values = sceneValues()
+	local index = 1
+	for i, value in values do
+		if value.Name == selectedScene then
+			index = (i - 1 + delta) % #values + 1
+			break
+		end
+	end
+	selectedScene = values[index] and values[index].Name or nil
+	sceneNameLabel.Text = selectedScene or "No saved scenes"
+end
+
+local function storedScene(name)
+	assert(type(name) == "string" and name ~= "", "Provide a scene name")
+	local folder = sceneFolder()
+	local value = folder and folder:FindFirstChild(name)
+	assert(value and value:IsA("StringValue"), "No saved scene named " .. name)
+	return HttpService:JSONDecode(value.Value)
+end
+
+function handlers.save_scene(args, check)
+	local scene, errors, warnings, bindings = ScenePlayer.validate(args.scene, sceneDeps)
+	assert(scene, table.concat(errors, "\n"))
+	local cast = {}
+	for i, member in scene.cast do
+		local rig = bindings.rigs[member.rig]
+		local fullName = rig:GetFullName()
+		local ok, resolved = pcall(findRig, fullName)
+		cast[i] = table.clone(member)
+		if ok and resolved == rig then
+			cast[i].rig = fullName
+		elseif string.sub(member.rig, 1, 4) == "rig:" then
+			table.insert(warnings, fullName .. " shares a name with another rig. This rig ID works only in this Studio session.")
+		end
+	end
+	scene.cast = cast
+	local json = HttpService:JSONEncode(scene)
+	check()
+	local folder = sceneFolder()
+	local item = folder and folder:FindFirstChild(scene.name)
+	assert(not item or (item:IsA("StringValue") and args.overwrite == true), "Scene already exists: " .. scene.name)
+	recordEdit("Save scene " .. scene.name, function()
+		folder = folder or gui("Folder", game:GetService("ServerStorage"), { Name = sceneFolderName })
+		if item then
+			item.Value = json
+		else
+			item = gui("StringValue", folder, { Name = scene.name, Value = json })
+		end
+	end)
+	selectedScene = scene.name
+	selectScene(0)
+	return { saved = item:GetFullName(), length = scene.length, warnings = warnings }
+end
+
+function handlers.get_scene(args)
+	local scene, errors = Scene.decode(storedScene(args.name))
+	assert(scene, table.concat(errors, "\n"))
+	return { scene = scene, length = scene.length }
+end
+
+function handlers.list_scenes()
+	local list = {}
+	for _, item in sceneValues() do
+		local ok, scene = pcall(HttpService.JSONDecode, HttpService, item.Value)
+		if ok then scene = Scene.decode(scene) end
+		if ok and scene then
+			local cast = {}
+			for _, member in scene.cast do
+				local name = member.rig
+				if string.sub(name, 1, 4) == "rig:" then
+					local found, rig = pcall(findRig, name)
+					if found then name = rig:GetFullName() end
+				end
+				table.insert(cast, name)
+			end
+			table.insert(list, { name = item.Name, length = scene.length, cast = cast })
+		end
+	end
+	return list
+end
+
+local function previewScene(args, check)
+	local function option(name, default, min, max)
+		local value = args[name]
+		if value == nil then return default end
+		assert(type(value) == "number" and value >= min and value <= max and value < math.huge, "Invalid " .. name)
+		return value
+	end
+	if check then check() end
+	assert(not RunService:IsRunning(), "Scene preview requires Studio edit mode")
+	local scene, errors, warnings, bindings = ScenePlayer.validate(storedScene(args.name), sceneDeps)
+	assert(scene, table.concat(errors, "\n"))
+	local from = option("from", 0, 0, scene.length)
+	local to = option("to", scene.length, from, scene.length)
+	local at = option("at", nil, 0, scene.length)
+	local speed = option("speed", 1, 0, math.huge)
+	assert(speed > 0, "Speed must be positive")
+	assert(args.loop == nil or type(args.loop) == "boolean", "Loop must be a boolean")
+	assert(args.vfx == nil or type(args.vfx) == "boolean", "VFX must be a boolean")
+	local seconds = option("seconds", if at then 60 elseif args.loop then 120 else (to - from) / speed + 1, 0, math.huge)
+	if activeScene then activeScene.stop() end
+	for _, rig in bindings.rigs do
+		if previewing[rig] then previewing[rig]() end
+	end
+	local controller = ScenePlayer.start(scene, {
+		from = from, to = to, at = at, speed = speed, seconds = seconds, loop = args.loop, vfx = args.vfx,
+		bindings = bindings,
+		onStop = function(controller)
+			if activeScene == controller then activeScene = nil end
+		end,
+	}, sceneDeps)
+	if not controller.stopped then activeScene = controller end
+	note("Previewing scene " .. scene.name)
+	return {
+		playing = scene.name, length = scene.length, from = from, to = to, at = at, warnings = warnings,
+		tip = "Watch the Studio viewport. Stop from the Scenes row or call stop_scene.",
+	}
+end
+handlers.preview_scene = previewScene
+
+function handlers.stop_scene(_, check)
+	if check then check() end
+	local scene = activeScene
+	if scene then scene.stop() end
+	return { stopped = scene and scene.name }
+end
+
+local function sceneAction(action)
+	return function(...)
+		local ok, message = pcall(action, ...)
+		if not ok then note(tostring(message), true) end
+	end
+end
+local sceneConnections = {}
+local function connectSceneControl(instance, event, callback)
+	local connection = connectSignal(instance, event, sceneAction(callback))
+	if connection then table.insert(sceneConnections, connection) end
+end
+connectSceneControl(sceneButtons["<"], "Activated", function() selectScene(-1) end)
+connectSceneControl(sceneButtons[">"], "Activated", function() selectScene(1) end)
+connectSceneControl(sceneButtons.Play, "Activated", function()
+	selectScene(0)
+	if selectedScene then previewScene({ name = selectedScene }) end
+end)
+connectSceneControl(sceneButtons.Stop, "Activated", function()
+	local result = handlers.stop_scene()
+	if result.stopped then note("Stopped scene " .. result.stopped) end
+end)
+connectSceneControl(widget, "Changed", function(property)
+	if property == "Enabled" and widget.Enabled then selectScene(0) end
+end)
+sceneAction(function() selectScene(0) end)()
 
 function handlers.list_vfx(args)
 	local rig = (args.rig_id or args.rig) and findRig(args.rig_id or args.rig)
@@ -745,7 +956,9 @@ function handlers.get_animation(args)
 	for name in ignored do
 		table.insert(skipped, name)
 	end
-	return { rig_id = rigId(rig), loop = seq.Loop, priority = seq.Priority.Name, keyframes = keyframes, vfx_cues = #cues > 0 and cues or nil, ignored = #skipped > 0 and skipped or nil }
+	-- an Eclipse Animator project keeps its own data beside the keys: overwriting it would lose that data
+	local eclipse = seq:FindFirstChild("EclipseKeyframeData") ~= nil or nil
+	return { rig_id = rigId(rig), loop = seq.Loop, priority = seq.Priority.Name, keyframes = keyframes, vfx_cues = #cues > 0 and cues or nil, ignored = #skipped > 0 and skipped or nil, eclipse_project = eclipse }
 end
 
 function handlers.save_animation(args, check)
@@ -821,6 +1034,7 @@ function handlers.preview_animation(args, check)
 	local draft = args.draft_id and getDraft(rig, args.draft_id)
 	local seq = draft and draft.seq or getSequence(rig, args.name)
 	check()
+	if activeScene and activeScene.rigs[rig] then activeScene.stop() end
 	if previewing[rig] then
 		previewing[rig]()
 	end
@@ -916,7 +1130,6 @@ function handlers.preview_animation(args, check)
 				stop()
 			end
 		end)
-		game:GetService("Selection"):Set({ rig })
 		note("Previewing " .. seq.Name)
 		-- Return after the effects actually fire. The viewport keeps playing until its timer runs out.
 		local waited = 0
@@ -1082,17 +1295,24 @@ local active = true
 plugin.Unloading:Connect(function()
 	active = false
 	if themeConnection then themeConnection:Disconnect() end
+	if activeScene then activeScene.stop() end
+	for _, connection in sceneConnections do connection:Disconnect() end
 	for _, stop in previewing do
 		stop()
 	end
 	for _, draft in drafts do
 		discardDraft(draft)
 	end
+	for _, connection in rigConnections do connection:Disconnect() end
+	table.clear(rigConnections)
+	table.clear(drafts)
+	table.clear(rigIds)
 end)
 
 task.spawn(function()
 	while active do
-		local pollUrl = URL .. "/poll" .. sessionQuery .. "&place_id=" .. game.PlaceId .. "&place=" .. HttpService:UrlEncode(placeName)
+		local pollUrl = URL .. "/poll" .. sessionQuery .. "&protocol=" .. PROTOCOL
+			.. "&place_id=" .. game.PlaceId .. "&place=" .. HttpService:UrlEncode(placeName)
 		local ok, res = pcall(HttpService.RequestAsync, HttpService, { Url = pollUrl, Method = "GET" })
 		if not active then
 			break
@@ -1132,11 +1352,18 @@ task.spawn(function()
 				note("Error: " .. tostring(out), true)
 			end
 			pcall(function()
+				local body
+				if good and cmd.tool == "stop_scene" and out.stopped == nil then
+					-- JSONEncode drops nil object fields.
+					body = '{"id":' .. HttpService:JSONEncode(cmd.id) .. ',"ok":true,"result":{"stopped":null}}'
+				else
+					body = HttpService:JSONEncode({ id = cmd.id, ok = good, result = good and out or nil, error = not good and tostring(out) or nil })
+				end
 				HttpService:RequestAsync({
 					Url = URL .. "/result" .. sessionQuery,
 					Method = "POST",
 					Headers = { ["Content-Type"] = "application/json" },
-					Body = HttpService:JSONEncode({ id = cmd.id, ok = good, result = good and out or nil, error = not good and tostring(out) or nil }),
+					Body = body,
 				})
 			end)
 		elseif not ok or res.StatusCode ~= 204 then

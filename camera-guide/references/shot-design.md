@@ -13,3 +13,13 @@ Example for an existing two-second landing clip at 30 FPS, starting at frame 0. 
 | 0.80 s | 24 | Same framing at the `Land` marker | Read contact and compression |
 | 1.30 s | 39 | Ease into a short dolly after recovery starts | Keep the head in frame between keys |
 | 2.00 s | 60 | Settle on the final stance | Verify the last frame and the destination crop |
+
+## Checks with numbers
+
+Use these numbers as starting points and check them in playback.
+
+- Keep the subject's head within the middle **60%** of the width of a **16:9** frame. Phones can crop the sides. Check a phone and a **4:3** tablet view.
+- Outside a planned cut, a jump of more than **3 studs**, **25°** of rotation, or **8° of FOV** in one frame at **60 fps** can read as a pop.
+- Give the camera at least **0.3 studs** of clearance from any wall. Check the line of sight from camera to subject across the whole shot, including between keys.
+- With **0.11** letterbox bars and captions, keep heads above the bottom bar.
+- Limit flashes to **2 per second**.

@@ -5,6 +5,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 const SESSION_IDLE_MS = 45_000
 const POLL_MS = 20_000
 const MAX_BODY_BYTES = 32 * 1024 * 1024
+export const REQUIRED_PROTOCOL = 2
 
 async function readJSON(req) {
   const chunks = []
@@ -42,7 +43,7 @@ export async function createStudioBridge(port) {
   async function run(tool, args, seconds, signal) {
     signal?.throwIfAborted()
     let studios = liveSessions()
-    if (tool === '$sessions') return studios.map(({ id, place, placeId }) => ({ studio: id, place, place_id: placeId }))
+    if (tool === '$sessions') return studios.map(({ id, place, placeId, protocol }) => ({ studio: id, place, place_id: placeId, plugin_protocol: protocol }))
     // Studio retries its long poll every two seconds while the server starts.
     if (!args.studio && studios.length === 0) {
       const until = Date.now() + 2500
@@ -56,6 +57,9 @@ export async function createStudioBridge(port) {
       if (args.studio) throw new Error('That Studio session disconnected. Call list_studio_sessions and select the place again.')
       if (studios.length > 1) throw new Error('Multiple Studio windows are connected. Call list_studio_sessions and pass the studio ID.')
       throw new Error('Roblox Studio is not connected. Open Studio with the current Eclipse Animator MCP plugin and allow HTTP requests.')
+    }
+    if (session.protocol < REQUIRED_PROTOCOL) {
+      throw new Error('The Eclipse Animator MCP plugin in Studio is out of date. Run the installer again (install.command / install.bat, or node setup.js), then restart Studio.')
     }
     if (tool === '$select') return session.id
 
@@ -103,6 +107,8 @@ export async function createStudioBridge(port) {
         }
         session.place = (url.searchParams.get('place') || 'Untitled').slice(0, 200)
         session.placeId = url.searchParams.get('place_id') || '0'
+        const protocol = Number(url.searchParams.get('protocol'))
+        session.protocol = Number.isFinite(protocol) ? protocol : 0
         session.lastSeen = Date.now()
         session.busyUntil = 0
         session.poll?.()

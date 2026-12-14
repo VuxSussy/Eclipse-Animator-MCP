@@ -48,7 +48,7 @@ These results come from one AI chat in one Studio session. The agent used this s
 
 ### Camera: moving shots on an Eclipse camera rig
 
-An Eclipse camera rig is a small Motor6D rig (`CamPart`, `CamTarget`, `FovPart`…), so `list_rigs` sees it and `save_animation` can key its `CamPart`. The agent planned each shot with `camera_guide` (subject, move, framing, FOV), turned the path into `CamPart` keys, and previewed the camera and the subject together at the same time. The left GIF is what the camera sees. The right GIF is a wide view of the same moment, with a yellow box standing in for the camera.
+An Eclipse camera rig is a small Motor6D rig (`CamPart`, `CamTarget`, `FovPart`…), so `list_rigs` sees it and `save_animation` can key its `CamPart`. The agent used `guide({ name: "camera" })` to plan the subject, move, framing and FOV for each shot. It turned the path into `CamPart` keys and previewed the camera and the subject together. The left GIF is what the camera sees. The right GIF is a wide view of the same moment, with a yellow box standing in for the camera.
 
 | What the camera sees | Where the camera is |
 |:---:|:---:|
@@ -70,48 +70,69 @@ An Eclipse camera rig is a small Motor6D rig (`CamPart`, `CamTarget`, `FovPart`�
 | Tool | What it does |
 |------|--------------|
 | `list_studio_sessions` | Connected Studio windows, place names and session IDs |
-| `list_rigs` | Rigs in Workspace, their IDs, animatable parts and saved animations |
-| `get_animation` / `save_animation` | Read or write keyframes with names, markers and pose weights |
+| `list_rigs` | Rigs in Workspace, their IDs, type (`R6`, `R15` or `custom`) and saved animations. Custom rigs include their parts. Pass `rig` to see the parts on a standard R6 or R15 rig |
+| `get_animation` / `save_animation` | Read or write keyframes with names, markers and pose weights. Reads drop default values and round pose numbers |
+| `edit_animation` | Change a saved clip with a short list of edits |
 | `optimize_animation` | Thin dense linear keys per joint and report the keyframe and pose counts |
 | `preview_animation` / `save_animation_draft` | Compare a draft with the saved clip in the viewport, then save the draft you choose |
 | `enhance_animation` | Stronger poses, ease-in-out, overshoot-and-settle on big moves, seamless loops, speed. Saves as `<name> Enhanced` |
 | `import_animation_pack` | Put a Roblox animation pack (Ninja, Robot, Stylish… or any bundle/animation ID/link) on a rig. R15 packs are adapted to R6 and custom rigs automatically |
 | `video_to_animation` | Turn a video of a person into an animation on the rig (MediaPipe body tracking) |
-| `camera_guide` | Eclipse camera preview, framing and FOV, shot timing, and Roblox runtime handoff |
-| `vfx_guide` | Find, time, preview and play effects in a Roblox game |
-| `cinematic_guide` | Plan a fight, line up hits on two rigs, and time cuts and effects |
+| `guide` | R6 poses and timing, camera shots, VFX cues, and planning cinematics across rigs and props |
+| `save_scene` / `preview_scene` / `stop_scene` | Put rigs, their travel, props, camera shots and screen cues on one clock and play the whole scene in the Studio viewport |
+| `list_scenes` / `get_scene` | Find and read saved scenes |
 | `list_vfx` | Find effects in the place and see their paths, settings and rig parts |
 | `add_vfx_cues` | Attach effects to a rig and time them to a saved clip or draft |
 
+For `get_animation`, pass `parts` as a list of part names, or `from` and `to` in seconds, to narrow the result. The default `detail: "auto"` summarizes results with more than 40 keyframes. Use `detail: "full"` to read all matching keys or `detail: "summary"` for key counts, pose ranges and markers.
+
+Call `guide` with `name` set to `"r6"`, `"camera"`, `"vfx"` or `"cinematic"`. The R6 guide opens the short [quick page](r6-guide/quick.md) by default. The others open `overview`. Pass `topic` to open a specific page and `section` to get just the section under a matching heading. The `r6-guide://`, `camera-guide://`, `vfx-guide://` and `cinematic-guide://` resources still work, including `r6-guide://quick`.
+
+### Lower AI usage
+
+- Rig lists skip standard R6 and R15 part names. Animation reads drop default pose values.
+- Saves can play in the Studio viewport in the same call.
+- Use `edit_animation` for small changes, or reuse R6 keys with `base`. Send only what changes.
+- Open a short guide page with `topic` or ask for one heading with `section`.
+- Long clips return a summary by default. Ask for the parts and time range you need when checking poses.
+
 ### Camera skills
 
-Use the **Plan an Eclipse camera shot** MCP prompt or call `camera_guide` with `overview`, `eclipse-workflow`, `shot-design`, or `runtime`. Each topic is also available as a `camera-guide://` resource. The [camera skill](camera-guide/SKILL.md) links the editor, shot design and runtime references.
+Use the **Plan an Eclipse camera shot** MCP prompt or call `guide({ name: "camera" })`. Choose `overview`, `eclipse-workflow`, `shot-design` or `runtime` for `topic`. The [camera skill](camera-guide/SKILL.md) links the editor, shot design and runtime references.
 
 Edit camera tracks in Eclipse Animator. Use MCP rig previews and saved markers to identify the frames you want to compose around.
 
 ### VFX
 
-Use the **Add VFX to an animation** prompt or start with `vfx_guide`. Find an effect with `list_vfx`, then give `add_vfx_cues` its path, a rig part or bone, and a time or marker name. It adds `VFX` markers to the clip and lets you undo the edit in Studio. Use a different label when two effects on the same rig need their own attachments or settings.
+Use the **Add VFX to an animation** prompt or start with `guide({ name: "vfx" })`. Find an effect with `list_vfx`, then give `add_vfx_cues` its path, a rig part or bone, and a time or marker name. It adds `VFX` markers to the clip and lets you undo the edit in Studio. Use a different label when two effects on the same rig need their own attachments or settings.
 
-Use `draft:true` to try the change before saving. `preview_animation` plays particles, beams and trails. Use `at` to hold a pose and see recent particles frozen with it. In your game, keep the cue attachments on the character and play the uploaded clip with the [VFX example](examples/VfxCues.client.luau).
+Use `draft: true` to see the particles, beams and trails before saving. To hold a pose and see recent particles frozen with it, call `preview_animation` with `at`. In your game, keep the cue attachments on the character and play the uploaded clip with the [VFX example](examples/VfxCues.client.luau).
 
-### Fight cinematics
+### Cinematics you watch in Studio
 
-Use the **Make a fight cinematic** prompt or start with `cinematic_guide`. Share a fight idea and a video reference if you have one. The MCP can plan the beats, build one clip for each character, and preview each rig and its effects at the hit. Use the beat sheet to line up both clips and add camera cuts, impact frames, and color in Eclipse.
+Use the **Make a fight cinematic** prompt or start with `guide({ name: "cinematic" })`. Share an idea (a fight, a penalty kick, a dialogue) and a video reference if you have one. The MCP plans the beats, builds one clip for each character, then saves a **scene** that moves the rigs and props, cuts between camera shots and fires screen cues (letterbox, grade, flash, impact, shake, slow motion). `save_scene` starts playback in the Studio viewport. Replay with `preview_scene` or the plugin's **Scenes** row. Scenes are stored in `ServerStorage.EclipseAnimatorScenes`. You can polish camera tracks in Eclipse and render a video when you need a file.
 
-The [fight cinematic skill](cinematic-guide/SKILL.md) links to the breakdown, beats, impact, and two-rig guides. Each topic is also available as a `cinematic-guide://` resource.
+The [cinematic skill](cinematic-guide/SKILL.md) links to the breakdown, beats, scene, impact, two-rig and render guides. Each topic is also available as a `cinematic-guide://` resource.
+
+#### Story scenes and in-game playback
+
+Call `guide({ name: "cinematic", topic: "story" })` to plan dialogue, acting, and camera cuts. For in-game playback, [CutscenePlayer.luau](examples/CutscenePlayer.luau) keeps the cast, camera, and cues on one clock. [Cutscene.client.luau](examples/Cutscene.client.luau) shows how to start a guard cutscene from a ProximityPrompt.
+
+Cutscene directing and runtime ideas adapted from the fwjelaa (FWJ STUDIOS) cutscene method.
 
 ### R6 animation kit
 
-For six-part R6 rigs (`list_rigs` marks them `r6: true`) the server bundles [Ultimate R6 Animation Design](https://github.com/VuxSussy/ultimate-r6-animation-design): poses as named angles plus short limb slides (no IK), in-betweens on a smooth curve through the keys, and weighted timing (slow wind-up, fast strike, slow recovery) so moves hit with force instead of gliding. Every clip is audited before it is saved.
+For six-part rigs with type `R6` in `list_rigs`, the server bundles [Ultimate R6 Animation Design](https://github.com/VuxSussy/ultimate-r6-animation-design). Poses use named angles and short limb slides. The kit fills in the poses between keys and uses weighted timing for slow wind-ups, fast strikes and slow recoveries. Every clip is audited before it is saved.
 
 | Tool | What it does |
 |------|--------------|
-| `r6_guide` | The R6 design guide (posing, timing and weight, combat, R15 → R6...), also served as `r6-guide://` resources |
+| `guide({ name: "r6" })` | Quick R6 workflow. Choose a topic for posing, timing and weight, combat, or R15 to R6 conversion |
 | `save_r6_animation` | Build an R6 animation from key poses, audit it (pops, hit timing, body commitment, slide budgets, crossed legs, floor contact, thighs in the torso) and save it |
 | `study_animation` | Measure a saved animation to imitate it, and get its key poses back for `save_r6_animation` |
 | `smooth_r6_animation` | Rebuild a stiff or floaty R6 animation on the kit's curve and weight, saved as `<name> Smooth` |
 | `import_r6_kit` | 24 R6 reference clips. Reports the full audit and imports passing clips by default. |
+
+After saving with `save_r6_animation` in the same chat, pass `base: "<clip name>"` and send only the keys that change. Use `overwrite: true` to save over that clip and `remove_frames` to drop whole keys. At an existing frame, the new key replaces only the parts it lists. Set a part to `null` to remove it from that key. The server keeps the keys in memory for the chat. Send all the keys again after a server restart.
 
 The full R6 audit includes thigh and torso clearance using the target rig's part sizes. On default R6 geometry, `Idle` currently passes and the other reference clips are flagged. To inspect a flagged clip, request one `names` entry with `draft: true`. Use `allow_audit_warnings: true` to save flagged clips for manual cleanup. To inspect an audit finding, pass its frame divided by 60 as `at` when previewing.
 
@@ -137,11 +158,19 @@ When updating, rerun the installer to rebuild the Studio plugin alongside the se
 
 ## Preview and save
 
-1. Set `draft: true` on `save_animation`, `save_r6_animation`, `enhance_animation` or `smooth_r6_animation`. Each rig holds one draft until you save it, build a replacement, or close Studio.
-2. Call `preview_animation` with the returned `draft_id`, then call it with the saved clip's `name` to compare. Use `at` in seconds to hold a pose.
-3. Call `save_animation_draft` with the `draft_id` and optionally a different `name`. Existing animation names require `overwrite: true`. Overwrite replaces matches in `AnimSaves`. A same-named clip stored elsewhere is shadowed by the new clip.
+`save_animation`, `save_r6_animation`, `edit_animation`, `enhance_animation`, `smooth_r6_animation`, `optimize_animation`, `add_vfx_cues` and `save_scene` preview in the Studio viewport right after saving. Pass `preview: false` to skip playback. If playback fails, `preview_error` tells you what went wrong and the save stays in place.
+
+1. To compare before saving, pass `draft: true` on one of the clip tools above. It plays the draft by default. Each rig holds one draft until you save it, build a replacement, or close Studio.
+2. Call `preview_animation` with the original clip's `name` to compare, or with `draft_id` to replay the draft. Use `at` in seconds to hold a pose.
+3. Call `save_animation_draft` with the `draft_id` and optionally a different `name`. Pass `preview: true` to play it again after saving. Use `overwrite: true` when replacing an existing clip in `AnimSaves`. A same-named clip stored elsewhere is shadowed by the new clip.
 
 Pack imports report saved, skipped, and failed items. Studio checks whether the MCP call is still active before each save. Ctrl+Z in Studio can revert a completed save.
+
+### Make a small edit
+
+Use `edit_animation` to change a saved clip without sending all its keys. Pass an `ops` list with the changes you want. Use `set` to set a pose, `add` to add an offset, `scale` to scale poses, `remove` to drop a key or part, `retime` to change timing, `ease` to change easing, `copy` to copy a pose, and `marker` to add or remove a marker.
+
+Edits save in place by default. Undo in Studio to revert them. Pass `new_name` to save a copy, or `draft: true` to compare first. Eclipse Animator projects require a different `new_name` so the project stays intact.
 
 ## Reduce dense keyframes
 
@@ -151,14 +180,14 @@ Use `optimize: {}` with `save_animation` to thin sampled input. Video import app
 
 ## Poses
 
-A pose is `{ pos: [x,y,z], rot: [x,y,z] /* degrees, XYZ */, easing, direction }`, keyed by part name:
+A pose is `{ pos: [x,y,z], rot: [x,y,z] /* degrees, XYZ */, easing, direction }`, keyed by part name. In `save_animation`, you can set `easing` and `direction` once for the clip, on a keyframe, or on a pose. Each pose uses the closest setting, starting with the pose itself, then the keyframe, then the clip.
 
 ```json
 {
-  "rig": "Workspace.R6", "name": "Wave", "loop": true,
+  "rig": "Workspace.R6", "name": "Wave", "loop": true, "easing": "Cubic",
   "keyframes": [
     { "time": 0,   "poses": { "Right Arm": { "rot": [0, 0, 0] } } },
-    { "time": 0.5, "name": "Peak", "markers": [{ "name": "Wave" }], "poses": { "Right Arm": { "rot": [0, 0, 120], "easing": "Cubic", "direction": "Out" } } }
+    { "time": 0.5, "name": "Peak", "direction": "Out", "markers": [{ "name": "Wave" }], "poses": { "Right Arm": { "rot": [0, 0, 120] } } }
   ]
 }
 ```

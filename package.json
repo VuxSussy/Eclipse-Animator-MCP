@@ -4,8 +4,8 @@
   "description": "MCP server that lets AI agents make, smooth and read Roblox animations for Eclipse Animator, with an R6 animation design kit",
   "main": "server.js",
   "scripts": {
-    "test": "node --test test.js enhance.test.js",
-    "test:r6": "lune run test/r6.luau && lune run test/plugin.luau",
+    "test": "node --test test.js enhance.test.js compact.test.js edit.test.js",
+    "test:r6": "lune run test/r6.luau && lune run test/plugin.luau && lune run test/cutscene.luau && lune run test/scene.luau",
     "sync-r6": "node scripts/sync-r6.js"
   },
   "author": "VuxSussy",
