@@ -210,6 +210,10 @@ local read = command("get_animation", { rig = "Rig", name = "Walk" }).result
 assert(read.keyframes[1].poses.Arm.weight == 0.5)
 assert(read.keyframes[2].time == 1 and read.keyframes[2].name == "End")
 assert(read.keyframes[2].markers[1].name == "Step" and read.keyframes[2].markers[1].value == "left")
+assert(read.eclipse_project == nil)
+local eclipseData = make("Folder", "EclipseKeyframeData", original)
+assert(command("get_animation", { rig = "Rig", name = "Walk" }).result.eclipse_project == true)
+eclipseData:Destroy()
 
 assert(not command("save_animation", spec).ok and original.Parent == folder)
 spec.overwrite = true

@@ -22,6 +22,8 @@ Establish where the two fighters stand. Use the approach to show who is about to
 
 See [Shot design](../../camera-guide/references/shot-design.md) or `camera_guide` topic `shot-design` for framing and movement in Eclipse.
 
+Each row becomes scene keys: rig actions become clip poses, positions become `path` keys, the shot becomes camera keys and the treatment becomes events. See [Scene](scene.md).
+
 ## Beat sheet template
 
 | Time | Character A | Character B | VFX | Camera/cut | Screen treatment |

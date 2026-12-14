@@ -1,6 +1,6 @@
 # Build the impact
 
-Start with the contact marker and the two poses. Pick one main accent so the audience can see what hit. Use the same contact time for the pose, effect, and cut, then step through the next few frames to check how it clears.
+In a scene, the `Flash`, `Impact`, `Grade` and `Shake` events and the `time` rates give hit-stop, flash frames, a black-and-white insert, shake and slow motion that play in the Studio viewport; the Eclipse techniques below are for polish inside Eclipse. Start with the contact marker and the two poses. Pick one main accent so the audience can see what hit. Use the same contact time for the pose, effect, and cut, then step through the next few frames to check how it clears.
 
 | Technique | How to build it |
 |---|---|
@@ -16,3 +16,11 @@ Start with the contact marker and the two poses. Pick one main accent so the aud
 | Letterbox | Use **EFFECTS → Letterbox** on the shot camera. Check that the bars leave enough room for the feet, weapon, and contact point. |
 
 Scrub the effect at the contact frame and play the exchange at normal speed. For game playback, start with a short **FILE → Module Exporter → EXPORT CUTSCENE** test. The exporter has a letterbox playback component. Check what the package actually plays in the destination, including camera, cuts, grading, screen effects, and timing. See the [Eclipse VFX workflow](../../vfx-guide/references/eclipse-workflow.md) for the handoff.
+
+## Impact frames in a live game
+
+Use the `Impact` event in [CutscenePlayer.luau](../../examples/CutscenePlayer.luau). Give it about **0.1 s** total. Start with a dark world and white-filled characters, then flip to a light world and dark-filled characters.
+
+- Parent the `ColorCorrectionEffect` to `Workspace.CurrentCamera`. It also works under `Lighting`. Check whether the grade changes the sky in your place. If the sky stays bright during the dark step, frame it behind a dark backdrop. [Roblox ColorCorrectionEffect](https://create.roblox.com/docs/reference/engine/classes/ColorCorrectionEffect)
+- Use `Highlight` for each character fill. Use **8 or fewer** per impact. Roblox renders at most **255** at once on a client. [Roblox Highlight](https://create.roblox.com/docs/reference/engine/classes/Highlight)
+- Limit flashes and impact frames to **2 per second** combined. Skip shake, flash, and impact when `GuiService.ReducedMotionEnabled` is on. [Roblox accessibility guidelines](https://create.roblox.com/docs/production/publishing/accessibility)
