@@ -18,7 +18,7 @@ AI agent ──stdio──> server.js ──HTTP 127.0.0.1:44755──> Studio p
 This repo does **not** include Eclipse Animator or any of its code. You need your own licensed copy of the plugin.
 
 > [!NOTE]
-> This is a helper that makes animating faster and easier. It does not fully replace animating by hand. Use it to block out a prototype quickly, then open the clip in Eclipse Animator and refine the timing, poses and details yourself.
+> Use it to block out a move quickly, then open the clip in Eclipse Animator and fix the timing, poses and details by hand.
 
 ## Showcase
 
@@ -100,7 +100,7 @@ Call `guide` with `name` set to `"r6"`, `"camera"`, `"vfx"` or `"cinematic"`. Th
 
 Use the **Plan an Eclipse camera shot** MCP prompt or call `guide({ name: "camera" })`. Choose `overview`, `eclipse-workflow`, `shot-design` or `runtime` for `topic`. The [camera skill](camera-guide/SKILL.md) links the editor, shot design and runtime references.
 
-Edit camera tracks in Eclipse Animator. Use MCP rig previews and saved markers to identify the frames you want to compose around.
+Edit camera tracks in Eclipse Animator. Rig previews and saved markers show you which frames to frame the shot around.
 
 ### VFX
 
@@ -110,7 +110,7 @@ Use `draft: true` to see the particles, beams and trails before saving. To hold 
 
 ### Cinematics you watch in Studio
 
-Use the **Make a fight cinematic** prompt or start with `guide({ name: "cinematic" })`. Share an idea (a fight, a penalty kick, a dialogue) and a video reference if you have one. The MCP plans the beats, builds one clip for each character, then saves a **scene** that moves the rigs and props, cuts between camera shots and fires screen cues (letterbox, grade, flash, impact, shake, slow motion). `save_scene` starts playback in the Studio viewport. Replay with `preview_scene` or the plugin's **Scenes** row. Scenes are stored in `ServerStorage.EclipseAnimatorScenes`. You can polish camera tracks in Eclipse and render a video when you need a file.
+Use the **Make a fight cinematic** prompt or start with `guide({ name: "cinematic" })`. Describe the idea (a fight, a penalty kick, a dialogue) and add a video reference if you have one. The MCP plans the beats, builds one clip for each character, then saves a scene that moves the rigs and props, cuts between camera shots and fires screen cues (letterbox, grade, flash, impact, shake, slow motion). `save_scene` starts playback in the Studio viewport. Replay with `preview_scene` or the plugin's **Scenes** row. Scenes are stored in `ServerStorage.EclipseAnimatorScenes`. You can polish camera tracks in Eclipse and render a video when you need a file.
 
 The [cinematic skill](cinematic-guide/SKILL.md) links to the breakdown, beats, scene, impact, two-rig and render guides. Each topic is also available as a `cinematic-guide://` resource.
 
@@ -200,7 +200,7 @@ Video frames and animation packs are both turned into 3D body points (shoulders,
 
 - Motor6D, AnimationConstraint and Bone rigs: R6, R15 (including Roblox's new joints), custom rigs and skinned creatures (wings, tails, spines). Video and pack import only fit humanoid bodies.
 - Video and cross-rig pack imports are rotation only: no root motion, and limbs don't twist around their own axis.
-- Video import is a solid first draft; polish it in Eclipse Animator. It works best with one person, whole body visible, steady camera.
+- Video import gives you a first draft to clean up in Eclipse Animator. It works best with one person, the whole body in frame and a steady camera.
 - Enhanced poses are capped at ±175° per axis, since Roblox interpolates larger rotations the short way round.
 
 ## Test
@@ -216,3 +216,7 @@ npm run test:r6
 ```
 
 Runs the R6 modules and Studio handlers offline in [Lune](https://github.com/lune-org/lune) (`rokit install` gets it). The simulated Studio services exercise metadata, save conflicts, rollback, draft preview and rig selection.
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md).
