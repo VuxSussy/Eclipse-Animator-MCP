@@ -98,7 +98,7 @@ Call `guide` with `name` set to `"r6"`, `"camera"`, `"vfx"` or `"cinematic"`. Th
 
 ### Camera skills
 
-Use the **Plan an Eclipse camera shot** MCP prompt or call `guide({ name: "camera" })`. Choose `overview`, `eclipse-workflow`, `shot-design` or `runtime` for `topic`. The [camera skill](camera-guide/SKILL.md) links the editor, shot design and runtime references.
+Use the **Plan an Eclipse camera shot** MCP prompt or call `guide({ name: "camera" })`. Choose `overview`, `eclipse-workflow`, `shot-design`, `combat` or `runtime` for `topic`. The [camera skill](camera-guide/SKILL.md) links the editor, shot design, combat and runtime references.
 
 Edit camera tracks in Eclipse Animator. Rig previews and saved markers show you which frames to frame the shot around.
 

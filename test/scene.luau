@@ -153,4 +153,67 @@ scene = Scene.decode({ name = "Camera only", cast = {}, camera = { keys = camera
 assert(scene.length == 4, "duration falls back to camera keys")
 assert(Scene.decode({ name = "Effects only", cast = {}, events = events }).length == 2.5, "duration falls back to events")
 
+-- Spline: through every key, no stop at the middle one, straight at the ends, and never across a cut.
+local sweep = {
+	{ t = 0, eye = { 0, 0, 0 }, look = { 0, 0, -10 }, fov = 40 },
+	{ t = 1, eye = { 10, 0, 0 }, look = { 0, 0, -10 }, fov = 60, ease = "spline", roll = 10 },
+	{ t = 2, eye = { 20, 5, 0 }, look = { 0, 0, -10 }, fov = 60, ease = "spline" },
+	{ t = 2, eye = { 90, 0, 0 }, look = { 0, 0, -10 }, cut = true, roll = 0, handheld = 0.5 },
+	{ t = 3, eye = { 94, 0, 0 }, look = { 0, 0, -10 }, ease = "spline" },
+}
+local function sweepAt(t) return Scene.sampleCamera(sweep, t) end
+close(sweepAt(1)[1], 10)
+local step = 1e-4
+local into = (sweepAt(1)[1] - sweepAt(1 - step)[1]) / step
+local out = (sweepAt(1 + step)[1] - sweepAt(1)[1]) / step
+assert(math.abs(into - 10) < 0.01 and math.abs(out - 10) < 0.01, "a spline passes a key at speed")
+assert(sweepAt(2 - 1e-6)[1] < 20.001 and sweepAt(2)[1] == 90, "a spline stays inside its shot")
+close(sweepAt(2.5)[1], 92)
+assert(select(4, sweepAt(1)) == 10 and select(4, sweepAt(1.5)) == 10 and select(4, sweepAt(2)) == 0, "roll carries until a key changes it")
+assert(select(5, sweepAt(1)) == 0 and select(5, sweepAt(3)) == 0.5, "handheld carries")
+local bare = { { t = 0, eye = { 0, 0, 0 }, look = { 0, 0, -1 } }, { t = 1, eye = { 1, 0, 0 }, look = { 0, 0, -1 }, fov = 50 },
+	{ t = 2, eye = { 2, 0, 0 }, look = { 0, 0, -1 }, fov = 30, ease = "spline" } }
+close(select(3, Scene.sampleCamera(bare, 1.5)), 40)
+
+local followed = Scene.sampleCamera({ { t = 0, eye_at = { target = "Root", offset = { 1, 2, 3 }, lag = 0.2 }, look = { 0, 0, 0 } } }, 4,
+	function(target, offset, t, lag) return { t - lag, offset[2], offset[3] } end)
+close(followed[1], 3.8)
+assert(followed[2] == 2, "eye_at resolves like look_at")
+
+local film = Scene.filmClock({ { t = 1, rate = 0.25 }, { t = 1.5, rate = 1 } })
+close(film(1), 1)
+close(film(1.5), 3)
+close(film(2), 3.5)
+close(Scene.filmClock(nil)(2), 2)
+
+local blow = { { t = 1, type = "Kick", push = { 0, 0, -1 }, pitch = 10, roll = 90, fov = -12, duration = 0.5 } }
+local contact = Scene.effectState(blow, 1).shake
+close(contact.offsetCFrameParams[3], -1)
+close(contact.fov, -12)
+close(contact.pitch, math.rad(10))
+close(contact.offsetCFrameParams[4], math.rad(90))
+assert(Scene.effectState(blow, 1.2).shake.fov > 0, "a kick springs back past rest")
+assert(Scene.effectState(blow, 0.99).shake.fov == 0 and Scene.effectState(blow, 1.5).shake.fov == 0, "a kick starts on contact and ends on time")
+close(Scene.effectState(blow, 1.25, film).shake.fov, 0)
+assert(Scene.effectState(blow, 1.05, film).shake.fov ~= Scene.effectState(blow, 1.05).shake.fov, "a kick runs in film time")
+local rattle = { { t = 0, type = "Shake", duration = 0.2, pitch = 5 }, { t = 0.1, type = "Shake", duration = 0.4, pitch = 5 } }
+local last = Scene.effectState(rattle, 0.199999).shake.pitch
+assert(math.abs(Scene.effectState(rattle, 0.200001).shake.pitch - last) < 1e-3, "a shake does not jump when an earlier one ends")
+
+local p1, y1 = Scene.handheld(1, 3.3)
+local p2, y2 = Scene.handheld(1, 3.3)
+assert(p1 == p2 and y1 == y2 and p1 ~= y1, "handheld is the same on every take")
+for i = 0, 400 do
+	local pitch, yaw = Scene.handheld(1, i / 30)
+	assert(math.abs(pitch) < 2.2 and math.abs(yaw) < 2.2, "handheld stays small")
+end
+
+local _, bad = Scene.decode({ name = "Bad", cast = {}, camera = { keys = {
+	{ t = 0, eye = { 0, 0, 0 }, eye_at = { target = "A" }, look = { 0, 0, 1 }, roll = 400 },
+	{ t = 1, eye_at = { target = "A", lag = 9 }, look = { 0, 0, 1 }, handheld = -1 },
+} }, events = { { t = 0, type = "Kick", push = { 1, 2 } } } })
+for _, fragment in { "eye or eye_at", ".roll", ".lag", ".handheld", ".push" } do
+	assert(has(bad, fragment), fragment .. ": " .. table.concat(bad, "\n"))
+end
+
 print("scene tests passed")

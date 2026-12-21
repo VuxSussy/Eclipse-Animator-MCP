@@ -125,8 +125,8 @@ test('tool calls round-trip through Studio and preserve clip metadata', { timeou
   assert.match(missingSection.content[0].text, /Sections: Checks with numbers/)
   const missingTopic = await tool(client, 'guide', { name: 'camera', topic: 'missing' })
   assert.equal(missingTopic.isError, true)
-  assert.match(missingTopic.content[0].text, /Topics: overview, eclipse-workflow, shot-design, runtime/)
-  const matchTopic = { 'eclipse-workflow': /Live Camera Previewer/, 'shot-design': /landing clip/, runtime: /CameraType.Scriptable/ }
+  assert.match(missingTopic.content[0].text, /Topics: overview, eclipse-workflow, shot-design, combat, runtime/)
+  const matchTopic = { 'eclipse-workflow': /Live Camera Previewer/, 'shot-design': /landing clip/, combat: /Cut on the swing/, runtime: /CameraType.Scriptable/ }
   for (const [topic, match] of Object.entries(matchTopic)) {
     const uri = 'camera-guide://' + topic
     assert.ok(resources.some(resource => resource.uri === uri))
@@ -285,13 +285,16 @@ test('scene tools validate input and round-trip through Studio', { timeout: 1000
     camera: { keys: [
       { t: 0, eye: [0, 2, 6], look: [0, 1, 0], fov: 40 },
       { t: 1, eye: [2, 2, 6], look_at: { target: 'Workspace.Ball', offset: [0, 1, 0] }, ease: 'sineInOut' },
+      { t: 1.5, eye_at: { target: 'Workspace.Ball', offset: [4, 1, 0], lag: 0.1 }, look: [0, 1, 0], ease: 'spline', roll: -8, handheld: 0.6 },
     ] },
     time: [{ t: 0, rate: 0.05 }, { t: 1, rate: 4 }],
-    events: [{ t: 1, type: 'Line', text: 'Go!', duration: 1 }],
+    events: [{ t: 1, type: 'Line', text: 'Go!', duration: 1 }, { t: 1, type: 'Kick', push: [0, 0, -1], fov: -8 }],
   }
   for (const [invalid, message] of [
     [{ ...scene, camera: { keys: [{ t: 0, eye: [0, 0, 0] }] } }, /look or look_at/],
     [{ ...scene, camera: { keys: [{ ...scene.camera.keys[0], look_at: { target: 'Ball' } }] } }, /look or look_at/],
+    [{ ...scene, camera: { keys: [{ t: 0, look: [0, 0, 0] }] } }, /eye or eye_at/],
+    [{ ...scene, cast: [{ ...scene.cast[0], path: [{ t: 0, pos: [0, 0, 0], ease: 'spline' }] }] }, /path\[0\]\.ease/],
     [{ ...scene, time: [{ t: 0, rate: 0.04 }] }, /scene\.time\[0\]\.rate/],
     [{ ...scene, time: [{ t: 0, rate: 4.01 }] }, /scene\.time\[0\]\.rate/],
     [{ ...scene, camera: { keys: [{ ...scene.camera.keys[0], ease: 'bounce' }] } }, /scene\.camera\.keys\[0\]\.ease/],
