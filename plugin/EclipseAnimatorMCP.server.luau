@@ -16,7 +16,8 @@ if RunService:IsRunning() then
 	return
 end
 
-local URL = "http://127.0.0.1:" .. (plugin:GetSetting("EclipseMCPPort") or 44755)
+-- Studio 0.751+ refuses plugin requests to private IPs such as 127.0.0.1 but still allows localhost.
+local URL = "http://localhost:" .. (plugin:GetSetting("EclipseMCPPort") or 44755)
 local PROTOCOL = 2
 local sessionId = HttpService:GenerateGUID(false)
 local sessionQuery = "?session=" .. sessionId
