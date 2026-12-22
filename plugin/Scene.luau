@@ -6,6 +6,8 @@ local eases = {
 	cubicIn = function(a) return a ^ 3 end,
 	cubicOut = function(a) return 1 - (1 - a) ^ 3 end,
 	cubicInOut = function(a) return if a < 0.5 then 4 * a ^ 3 else 1 - (-2 * a + 2) ^ 3 / 2 end,
+	expoIn = function(a) return if a <= 0 then 0 else 2 ^ (10 * a - 10) end,
+	expoOut = function(a) return if a >= 1 then 1 else 1 - 2 ^ (-10 * a) end,
 }
 
 function Scene.ease(name, alpha)
@@ -54,18 +56,54 @@ function Scene.sampleTrack(keys, t, initial)
 	return sample
 end
 
-function Scene.sampleCamera(keys, t, resolveLookPoint)
+-- How much each key counts at time t. A "spline" key is reached on a Catmull-Rom curve through its neighbours in the
+-- same shot, so a move over several keys never stops at one, and a shot is already moving when it is cut to.
+local function cameraMix(keys, t)
 	local i, j, alpha = segment(keys, t)
+	if i == j or alpha == 0 then return { [i] = 1 } end
 	local a, b = keys[i], keys[j]
-	if not a then return nil end
-	local function look(key)
-		return key.look or resolveLookPoint(key.look_at.target, key.look_at.offset, t)
+	if b.ease ~= "spline" then return { [i] = 1 - alpha, [j] = alpha } end
+	local s = (t - a.t) / (b.t - a.t)
+	local before = if i > 1 and not a.cut then i - 1 else i
+	local after = if keys[j + 1] and not keys[j + 1].cut then j + 1 else j
+	local mix = {}
+	local function add(index, weight) mix[index] = (mix[index] or 0) + weight end
+	add(i, 2 * s ^ 3 - 3 * s ^ 2 + 1)
+	add(j, 3 * s ^ 2 - 2 * s ^ 3)
+	local leave = (s ^ 3 - 2 * s ^ 2 + s) * (b.t - a.t) / (b.t - keys[before].t)
+	add(j, leave)
+	add(before, -leave)
+	local arrive = (s ^ 3 - s ^ 2) * (b.t - a.t) / (keys[after].t - a.t)
+	add(after, arrive)
+	add(i, -arrive)
+	return mix
+end
+
+-- resolvePoint(target, offset, t, lag) gives the world point a look_at or eye_at key follows.
+-- Returns eye, look, fov, roll (degrees) and handheld (0 = tripod).
+function Scene.sampleCamera(keys, t, resolvePoint)
+	if not keys[1] then return nil end
+	local i, j, alpha = segment(keys, t)
+	local mix = cameraMix(keys, t)
+	local eye, look = { 0, 0, 0 }, { 0, 0, 0 }
+	local function add(total, point, weight)
+		for axis = 1, 3 do total[axis] += point[axis] * weight end
 	end
-	local point = look(a)
+	local function at(point, follow)
+		return point or resolvePoint(follow.target, follow.offset, t, follow.lag)
+	end
+	for index, weight in mix do
+		local key = keys[index]
+		add(eye, at(key.eye, key.eye_at), weight)
+		add(look, at(key.look, key.look_at), weight)
+	end
+	-- Lens, tilt and hand go straight from key to key: a curve through them would overshoot.
 	local fov = carried(keys, i, "fov")
-	if i == j or alpha == 0 then return a.eye, point, fov end
-	if a.fov and b.fov then fov = lerp(a.fov, b.fov, alpha) end
-	return lerpVector(a.eye, b.eye, alpha), lerpVector(point, look(b), alpha), fov
+	if keys[i].fov and keys[j].fov then fov = lerp(keys[i].fov, keys[j].fov, alpha) end
+	local function level(field)
+		return lerp(carried(keys, i, field, 0), carried(keys, j, field, 0), alpha)
+	end
+	return eye, look, fov, level("roll"), level("handheld")
 end
 
 function Scene.sceneClock(keys, from, speed, to)
@@ -97,6 +135,23 @@ function Scene.sceneClock(keys, from, speed, to)
 	end, if to then wall else nil
 end
 
+-- Seconds of film from scene time 0 to t. Slow motion slows the fighters, not the hand that holds the camera, so
+-- shakes and kicks run on this clock.
+function Scene.filmClock(keys)
+	return function(t)
+		local film, last, rate = 0, 0, 1
+		for _, key in keys or {} do
+			if key.t >= t then break end
+			if key.t > last then
+				film += (key.t - last) / rate
+				last = key.t
+			end
+			rate = key.rate
+		end
+		return film + (t - last) / rate
+	end
+end
+
 function Scene.dueEvents(events, prevT, t)
 	local due = {}
 	for _, event in events or {} do
@@ -115,13 +170,25 @@ local function fadeValue(fade, t)
 	return lerp(fade.from, fade.goal, alpha)
 end
 
-function Scene.effectState(events, t)
+-- A hand on the camera: a slow drift with a small tremor on top. Degrees of pitch, yaw and roll, then studs.
+function Scene.handheld(amount, film)
+	local function wave(seed)
+		return math.noise(film * 0.9, seed) * 1.7 + math.noise(film * 5, seed + 40) * 0.5
+	end
+	return wave(1.3) * amount, wave(12.7) * amount, wave(23.1) * 0.7 * amount,
+		wave(31.9) * 0.08 * amount, wave(47.3) * 0.08 * amount
+end
+
+function Scene.effectState(events, t, filmClock)
+	local film = filmClock or function(at) return at end
+	local now = film(t)
 	local grade = table.clone(gradeDefaults)
 	local state = {
 		letterbox = 0, grade = grade, flash = { visible = false, color = white },
-		shake = { offsetCFrameParams = { 0, 0, 0, 0 } }, impact = {}, line = {},
+		shake = { offsetCFrameParams = { 0, 0, 0, 0 }, pitch = 0, yaw = 0, fov = 0 }, impact = {}, line = {},
 	}
-	local fades, letterbox, shakes = {}, nil, {}
+	local fades, letterbox, shakes, shakeCount = {}, nil, {}, 0
+	local kick = { 0, 0, 0, pitch = 0, yaw = 0, roll = 0 }
 	for _, event in events or {} do
 		if event.t > t then break end
 		local kind, start = event.type, event.t
@@ -151,8 +218,20 @@ function Scene.effectState(events, t)
 			local duration = event.duration or 0.1
 			state.impact.phase = if t >= start + duration then nil elseif t < start + duration / 2 then "dark" else "light"
 		elseif kind == "Shake" then
-			local duration = event.duration or 0.3
-			if t < start + duration then table.insert(shakes, { event, 1 - (t - start) / duration }) end
+			local duration, elapsed = event.duration or 0.3, now - film(start)
+			shakeCount += 1
+			if elapsed < duration then table.insert(shakes, { event, 1 - elapsed / duration, shakeCount }) end
+		elseif kind == "Kick" then
+			-- A blow to the camera: fully displaced on the contact frame, then it springs back past rest and settles.
+			local duration, elapsed = event.duration or 0.35, now - film(start)
+			if elapsed < duration then
+				local x = elapsed / duration
+				local spring = math.exp(-5 * x) * math.cos(2.5 * math.pi * x)
+				local push = event.push or { 0, 0, 0 }
+				for axis = 1, 3 do kick[axis] += push[axis] * spring end
+				for _, field in { "pitch", "yaw", "roll" } do kick[field] += (event[field] or 0) * spring end
+				state.shake.fov += (event.fov or 0) * spring
+			end
 		end
 	end
 	if letterbox then state.letterbox = fadeValue(letterbox, t) end
@@ -160,8 +239,8 @@ function Scene.effectState(events, t)
 
 	local offset = state.shake.offsetCFrameParams
 	for i = #shakes, 1, -1 do
-		local event, decay = table.unpack(shakes[i])
-		local phase = t * 25 + i
+		local event, decay, seed = table.unpack(shakes[i])
+		local phase = now * 25 + seed
 		local amplitude = (event.amplitude or 0.3) * decay
 		local x, y, z = math.noise(phase, 0.4), math.noise(phase, 6.6), math.noise(phase, 9.1)
 		local c, s = math.cos(offset[4]), math.sin(offset[4])
@@ -169,7 +248,13 @@ function Scene.effectState(events, t)
 		offset[2] += (s * x + c * y) * amplitude
 		offset[3] += z * amplitude
 		offset[4] += z * math.rad(event.roll or 2) * decay
+		if event.pitch then state.shake.pitch += math.noise(phase, 13.7) * math.rad(event.pitch) * decay end
+		if event.yaw then state.shake.yaw += math.noise(phase, 17.3) * math.rad(event.yaw) * decay end
 	end
+	for axis = 1, 3 do offset[axis] += kick[axis] end
+	offset[4] += math.rad(kick.roll)
+	state.shake.pitch += math.rad(kick.pitch)
+	state.shake.yaw += math.rad(kick.yaw)
 	return state
 end
 
@@ -228,7 +313,8 @@ local eventFields = {
 	Letterbox = { height = true, fade = true },
 	Grade = { saturation = true, brightness = true, contrast = true, tint = true, fade = true },
 	Flash = { frames = true, color = true },
-	Shake = { duration = true, amplitude = true, roll = true },
+	Shake = { duration = true, amplitude = true, roll = true, pitch = true, yaw = true },
+	Kick = { duration = true, push = true, pitch = true, yaw = true, roll = true, fov = true },
 	Impact = { duration = true },
 	Line = { text = true, speaker = true, duration = true },
 }
@@ -294,8 +380,10 @@ function Scene.decode(input, inspectClip, resolvePart)
 			check(key, at)
 		end
 	end
-	local function motion(key, at)
-		if key.ease ~= nil and not eases[key.ease] then problem(at .. ".ease", "is unknown") end
+	local function motion(key, at, spline)
+		if key.ease ~= nil and not eases[key.ease] and not (spline and key.ease == "spline") then
+			problem(at .. ".ease", "is unknown")
+		end
 		if key.cut ~= nil and type(key.cut) ~= "boolean" then problem(at .. ".cut", "must be a boolean") end
 	end
 	local function pathKey(key, at)
@@ -341,23 +429,26 @@ function Scene.decode(input, inspectClip, resolvePart)
 		problem("camera", "must be a table")
 	else
 		keys(input.camera.keys, "camera.keys", function(key, at)
-			motion(key, at)
-			if not vector(key.eye, -math.huge, math.huge) then problem(at .. ".eye", "must be [x, y, z]") end
-			if (key.look == nil) == (key.look_at == nil) then
-				problem(at, "must have one of look or look_at")
-			elseif key.look ~= nil and not vector(key.look, -math.huge, math.huge) then
-				problem(at .. ".look", "must be [x, y, z]")
-			elseif key.look_at ~= nil then
-				if type(key.look_at) ~= "table" then
-					problem(at .. ".look_at", "must be a table")
-				else
-					checkPart(key.look_at.target, at .. ".look_at.target")
-					if key.look_at.offset ~= nil and not vector(key.look_at.offset, -math.huge, math.huge) then
-						problem(at .. ".look_at.offset", "must be [x, y, z]")
+			motion(key, at, true)
+			for _, field in { "eye", "look" } do
+				local point, follow, followAt = key[field], key[field .. "_at"], at .. "." .. field .. "_at"
+				if (point == nil) == (follow == nil) then
+					problem(at, "must have one of " .. field .. " or " .. field .. "_at")
+				elseif point ~= nil and not vector(point, -math.huge, math.huge) then
+					problem(at .. "." .. field, "must be [x, y, z]")
+				elseif follow ~= nil and type(follow) ~= "table" then
+					problem(followAt, "must be a table")
+				elseif follow ~= nil then
+					checkPart(follow.target, followAt .. ".target")
+					if follow.offset ~= nil and not vector(follow.offset, -math.huge, math.huge) then
+						problem(followAt .. ".offset", "must be [x, y, z]")
 					end
+					number(follow.lag, followAt .. ".lag", -2, 2, true)
 				end
 			end
 			number(key.fov, at .. ".fov", 1, 120, true)
+			number(key.roll, at .. ".roll", -180, 180, true)
+			number(key.handheld, at .. ".handheld", 0, 5, true)
 		end, false, true)
 	end
 	keys(input.time, "time", function(key, at)
@@ -374,6 +465,8 @@ function Scene.decode(input, inspectClip, resolvePart)
 				stringField(value, at .. ".speaker", true)
 			elseif field == "color" or field == "tint" then
 				if value ~= nil and not vector(value, 0, 255) then problem(at .. "." .. field, "must be [r, g, b] in 0..255") end
+			elseif field == "push" then
+				if value ~= nil and not vector(value, -math.huge, math.huge) then problem(at .. ".push", "must be [x, y, z]") end
 			else
 				local nonnegative = field == "fade" or field == "duration" or field == "frames"
 				number(value, at .. "." .. field, nonnegative and 0 or -math.huge, math.huge, true)

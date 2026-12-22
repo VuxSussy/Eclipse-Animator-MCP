@@ -67,10 +67,11 @@ function ScenePlayer.start(scene, opts, deps)
 	local from, to, hold = opts.from or 0, opts.to or scene.length, opts.at
 	local speed = opts.speed or 1
 	local clock, duration = Scene.sceneClock(scene.time, from, speed, to)
+	local filmClock = Scene.filmClock(scene.time)
 	local seconds = opts.seconds or (if hold then 60 elseif opts.loop then 120 else (duration or (to - from) / speed) + 1)
 	local loop = not hold and opts.loop and duration > 0
 	local cast, props, actors, cleanup, watched, destroyed = {}, {}, {}, {}, {}, {}
-	local savedPivots, transforms, highlights = {}, {}, {}
+	local savedPivots, transforms, highlights, travels = {}, {}, {}, {}
 	local oldest, elapsed, total, cycle = -math.huge, 0, 0, 0
 	local conn, vfxPlayers, camera, savedCamera, grade, top, bottom, flash, line
 	local ended, ready = false, false
@@ -119,6 +120,33 @@ function ScenePlayer.start(scene, opts, deps)
 			ancestor = ancestor.Parent
 		end
 		savedPivots[part] = { part = part, frame = pivot(part), depth = depth }
+	end
+
+	-- The path that carries a camera target, if any: its rig's, or the prop's.
+	local function travelOf(part)
+		if travels[part] == nil then
+			travels[part] = false
+			for _, mover in { cast, props } do
+				for _, entry in mover do
+					local owner = entry.rig or entry.part
+					if entry.path and (part == owner or part:IsDescendantOf(owner)) then travels[part] = entry.path end
+				end
+			end
+		end
+		return travels[part]
+	end
+
+	-- lag: the operator is that many seconds behind the subject's travel (negative leads it).
+	local function followPoint(target, offset, t, lag)
+		local part = bindings.parts[target]
+		local point = pivot(part).Position
+		if offset then point += Vector3.new(table.unpack(offset)) end
+		local path = lag and lag ~= 0 and travelOf(part)
+		if path then
+			local now, late = Scene.sampleTrack(path, t).pos, Scene.sampleTrack(path, t - lag).pos
+			point += Vector3.new(late[1] - now[1], late[2] - now[2], late[3] - now[3])
+		end
+		return { point.X, point.Y, point.Z }
 	end
 
 	local function startVfx()
@@ -289,19 +317,22 @@ function ScenePlayer.start(scene, opts, deps)
 		end
 		for _, prop in props do move(prop.part, pathFrame(Scene.sampleTrack(prop.path, t, prop.initial))) end
 
-		local state = Scene.effectState(scene.events, t)
+		local state = Scene.effectState(scene.events, t, filmClock)
 		if savedCamera then
-			local eye, look, fov = Scene.sampleCamera(scene.camera.keys, t, function(target, offset)
-				local point = pivot(bindings.parts[target]).Position
-				if offset then point += Vector3.new(table.unpack(offset)) end
-				return { point.X, point.Y, point.Z }
-			end)
+			local eye, look, fov, keyRoll, handheld = Scene.sampleCamera(scene.camera.keys, t, followPoint)
 			local eyePoint, lookPoint = Vector3.new(table.unpack(eye)), Vector3.new(table.unpack(look))
 			local x, y, z, roll = table.unpack(state.shake.offsetCFrameParams)
 			local frame = if eyePoint == lookPoint then CFrame.new(eyePoint) * savedCamera.frame.Rotation else CFrame.lookAt(eyePoint, lookPoint)
-			camera.CFrame = frame * CFrame.new(x, y, z) * CFrame.Angles(0, 0, roll)
+			local pitch, yaw = state.shake.pitch, state.shake.yaw
+			roll += math.rad(keyRoll)
+			if handheld > 0 then
+				local handPitch, handYaw, handRoll, handX, handY = Scene.handheld(handheld, filmClock(t))
+				pitch, yaw, roll = pitch + math.rad(handPitch), yaw + math.rad(handYaw), roll + math.rad(handRoll)
+				x, y = x + handX, y + handY
+			end
+			camera.CFrame = frame * CFrame.new(x, y, z) * CFrame.Angles(pitch, yaw, roll)
 			camera.Focus = CFrame.new(lookPoint)
-			camera.FieldOfView = fov or savedCamera.fov
+			camera.FieldOfView = math.clamp((fov or savedCamera.fov) + state.shake.fov, 1, 120)
 		end
 		if grade then
 			local phase, values = state.impact.phase, state.grade

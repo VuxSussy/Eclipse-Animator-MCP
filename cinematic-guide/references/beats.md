@@ -20,7 +20,7 @@ Establish where the two fighters stand. Use the approach to show who is about to
 | Over the shoulder or point of view | Establish what a fighter sees and where they are heading. |
 | Slow push-in | Give the aftermath a focus while the motion settles. |
 
-See [Shot design](../../camera-guide/references/shot-design.md) or `camera_guide` topic `shot-design` for framing and movement in Eclipse.
+For camera keys and cues that make a contact land, see [Combat](../../camera-guide/references/combat.md) (camera guide, topic `combat`). See [Shot design](../../camera-guide/references/shot-design.md) or `camera_guide` topic `shot-design` for framing and movement in Eclipse.
 
 Each row becomes scene keys: rig actions become clip poses, positions become `path` keys, the shot becomes camera keys and the treatment becomes events. See [Scene](scene.md).
 

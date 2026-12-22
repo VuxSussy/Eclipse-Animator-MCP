@@ -11,11 +11,11 @@ Times are scene seconds, positions are world studs `[x, y, z]`, angles are degre
 | `cast` | `{ rig, clip, start?, path? }` per rig. `clip` is an AnimSaves name; `start` offsets it on the scene clock. |
 | `path` | `{ t, pos, yaw?, ease?, cut? }` keys for the **HumanoidRootPart** position. `yaw` 0 faces −Z; a key without `yaw` keeps the last one. |
 | `props` | `{ part, path }` for a part or model. Prop keys can add `pitch`, `roll` and `arc` (studs of lift on the segment that ends at that key). |
-| `camera.keys` | `{ t, eye, look \| look_at, fov?, ease?, cut? }`. `look_at: { target, offset? }` follows a part or model as it moves. |
+| `camera.keys` | `{ t, eye \| eye_at, look \| look_at, fov?, roll?, handheld?, ease?, cut? }`. `look_at: { target, offset?, lag? }` aims at a part or model as it moves; `eye_at` carries the camera with it. For fights see the camera guide, topic `combat`. |
 | `time` | `{ t, rate }` steps. `rate: 0.25` from 2.56 s and `rate: 1` at 2.74 s gives a slow-motion contact. |
-| `events` | Screen cues: `Letterbox`, `Grade`, `Flash`, `Impact`, `Shake`, `Line`, with the same parameters as [CutscenePlayer.luau](../../examples/CutscenePlayer.luau). |
+| `events` | Screen cues: `Letterbox`, `Grade`, `Flash`, `Impact`, `Shake`, `Line`, with the same parameters as [CutscenePlayer.luau](../../examples/CutscenePlayer.luau). In scenes `Shake` also takes `pitch` and `yaw` degrees, and `Kick` knocks the camera: `{ push?, pitch?, yaw?, roll?, fov?, duration? }`. Both run in film time, so slow motion does not slow them. |
 
-Eases: `linear` (default), `sineInOut`, `cubicIn`, `cubicOut`, `cubicInOut`. The ease on a key shapes the segment that **arrives** at it. `cut: true` holds the previous key until this one, then jumps, so a camera key with `cut` is a new shot. A cut gets its own key at the same time as the end of the last shot.
+Eases: `linear` (default), `sineInOut`, `cubicIn`, `cubicOut`, `cubicInOut`, `expoIn`, `expoOut`; camera keys also take `spline`, which passes through the key without stopping. The ease on a key shapes the segment that **arrives** at it. `cut: true` holds the previous key until this one, then jumps, so a camera key with `cut` is a new shot. A cut gets its own key at the same time as the end of the last shot.
 
 ## Place things so they meet
 

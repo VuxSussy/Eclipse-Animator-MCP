@@ -810,7 +810,8 @@ local function previewScene(args, check)
 	assert(speed > 0, "Speed must be positive")
 	assert(args.loop == nil or type(args.loop) == "boolean", "Loop must be a boolean")
 	assert(args.vfx == nil or type(args.vfx) == "boolean", "VFX must be a boolean")
-	local seconds = option("seconds", if at then 60 elseif args.loop then 120 else (to - from) / speed + 1, 0, math.huge)
+	-- Unset, the player picks it: it knows how much slow motion adds.
+	local seconds = option("seconds", nil, 0, math.huge)
 	if activeScene then activeScene.stop() end
 	for _, rig in bindings.rigs do
 		if previewing[rig] then previewing[rig]() end

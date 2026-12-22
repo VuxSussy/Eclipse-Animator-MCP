@@ -96,11 +96,16 @@ const reduction = {
 }
 
 const sceneName = z.string().min(1).max(100)
+const sceneEases = ['linear', 'sineInOut', 'cubicIn', 'cubicOut', 'cubicInOut', 'expoIn', 'expoOut']
 const sceneKey = {
   t: z.number(),
-  ease: z.enum(['linear', 'sineInOut', 'cubicIn', 'cubicOut', 'cubicInOut']).optional(),
+  ease: z.enum(sceneEases).optional(),
   cut: z.boolean().optional(),
 }
+const follow = z.object({
+  target: z.string(), offset: vector.optional(),
+  lag: z.number().optional(),
+}).optional()
 const scenePathKey = { ...sceneKey, pos: vector, yaw: z.number().optional() }
 const scene = z.object({
   name: sceneName,
@@ -119,14 +124,15 @@ const scene = z.object({
   })).optional(),
   camera: z.object({
     keys: z.array(z.object({
-      ...sceneKey, eye: vector, look: vector.optional(),
-      look_at: z.object({ target: z.string(), offset: vector.optional() }).optional(),
-      fov: z.number().optional(),
-    }).refine(key => Boolean(key.look) !== Boolean(key.look_at), 'Give each camera key either look or look_at.')),
-  }).optional().describe('Each camera key needs either look or look_at.'),
+      ...sceneKey, ease: z.enum([...sceneEases, 'spline']).optional(),
+      eye: vector.optional(), eye_at: follow, look: vector.optional(), look_at: follow,
+      fov: z.number().optional(), roll: z.number().optional(), handheld: z.number().optional(),
+    }).refine(key => Boolean(key.eye) !== Boolean(key.eye_at), 'Give each camera key either eye or eye_at.')
+      .refine(key => Boolean(key.look) !== Boolean(key.look_at), 'Give each camera key either look or look_at.')),
+  }).optional().describe('Keys need eye or eye_at, and look or look_at. Fights: guide camera combat.'),
   time: z.array(z.object({ t: sceneKey.t, rate: z.number().min(0.05).max(4) })).optional(),
   events: z.array(z.looseObject({
-    t: sceneKey.t, type: z.enum(['Letterbox', 'Line', 'Shake', 'Flash', 'Impact', 'Grade']),
+    t: sceneKey.t, type: z.enum(['Letterbox', 'Line', 'Shake', 'Kick', 'Flash', 'Impact', 'Grade']),
   })).optional(),
 })
 
@@ -526,7 +532,7 @@ function referenceTopics(name) {
 
 const guides = {
   r6: ['quick', 'overview', ...referenceTopics('r6')],
-  camera: ['overview', 'eclipse-workflow', 'shot-design', 'runtime'],
+  camera: ['overview', 'eclipse-workflow', 'shot-design', 'combat', 'runtime'],
   vfx: ['overview', 'eclipse-workflow', 'timing', 'runtime'],
   cinematic: ['overview', ...referenceTopics('cinematic')],
 }
